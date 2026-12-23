@@ -22,7 +22,7 @@ namespace FM27Assistant
     {
         public const string PluginGuid = "com.april142521.fm27assistant";
         public const string PluginName = "FM27 Assistant";
-        public const string PluginVersion = "0.4.2";
+        public const string PluginVersion = "0.5.0";
 
         internal static ManualLogSource Logger;
         internal static GameInteropSubsystem LiveInterop;
@@ -70,11 +70,13 @@ namespace FM27Assistant
             TrainingManager.LoadConfig();
             CoreTeamManager.LoadRoster();
             LoanManager.LoadConfig();
+            MatchSkipManager.LoadConfig();
 
             try
             {
                 var harmony = new Harmony(PluginGuid);
                 harmony.PatchAll(typeof(InteropHooks));
+                harmony.PatchAll(typeof(ContinueHooks));
                 Logger.LogInfo($"{PluginName} v{PluginVersion} loaded! Harmony hooks installed.");
             }
             catch (Exception ex)
@@ -171,6 +173,10 @@ namespace FM27Assistant
                 else if (rid.StartsWith("TransferOfferClause:", StringComparison.OrdinalIgnoreCase))
                 {
                     LoanManager.OnClauseChannelOpened(r);
+                }
+                else if (rid.StartsWith("TeamTactic:", StringComparison.OrdinalIgnoreCase))
+                {
+                    MatchSkipManager.ObserveTacticRef(r);
                 }
             }
             catch { }
@@ -309,6 +315,14 @@ namespace FM27Assistant
                 {
                     Plugin.WriteSpyLine($"OPEN   key={k} | ref={info.RefName} [pid={info.PersistentId}] | prop={info.PropertyStr} ({info.PropertyId})");
                 }
+
+                // Default ActiveMatchPlanIndex dropdown to -1 ("Do Not Use Match Plan") whenever opened
+                if (MatchSkipManager.ForceNoMatchPlanEnabled &&
+                    info.PropertyStr.StartsWith("ActiveMatchPlanIndex", StringComparison.OrdinalIgnoreCase) &&
+                    reference != null)
+                {
+                    BindChannelClient.WriteProp(reference, "ActiveMatchPlanIndex", FMProtocol.DynInt(-1));
+                }
             }
             catch { }
         }
@@ -368,7 +382,7 @@ namespace FM27Assistant
 
         [HarmonyPatch(typeof(GameInteropSubsystem), nameof(GameInteropSubsystem.SendEvent))]
         [HarmonyPrefix]
-        private static void OnSendEvent(GameInteropSubsystem __instance, uint eventID, InteropReference objectTo, TypedValue data)
+        private static void OnSendEvent(GameInteropSubsystem __instance, uint eventID, InteropReference objectTo, ref TypedValue data)
         {
             if (Plugin.LiveInterop == null) Plugin.LiveInterop = __instance;
             Plugin.SniffSessionFromRef(objectTo);
@@ -387,6 +401,18 @@ namespace FM27Assistant
                 else if (eventID == (uint)InteropEventIDs.EventFmxTransferOfferSelectOfferType)
                 {
                     LoanManager.OnSelectOfferType(data);
+                }
+                else if (eventID == (uint)InteropEventIDs.EventFmxRequestInstantResult)
+                {
+                    MatchSkipManager.OnInstantResultEventObserved();
+                    if (MatchSkipManager.ForceNoMatchPlanEnabled)
+                    {
+                        data = MatchSkipManager.BuildNoMatchPlanPayload();
+                    }
+                }
+                else if (eventID == (uint)InteropEventIDs.EventFmxConfirmTeamSelection)
+                {
+                    MatchSkipManager.OnConfirmTeamSelectionObserved();
                 }
             }
             catch { }
@@ -422,6 +448,93 @@ namespace FM27Assistant
                 Plugin.WriteSpyLine($"ACTION {action} ({(uint)action})");
             }
             catch { }
+        }
+    }
+
+    internal static class ContinueHooks
+    {
+        [HarmonyPatch(typeof(ContinueManagerModule), nameof(ContinueManagerModule.Activate))]
+        [HarmonyPostfix]
+        private static void OnActivate(ContinueManagerModule __instance)
+        {
+            MatchSkipManager.LiveContinueManager = __instance;
+        }
+
+        [HarmonyPatch(typeof(ContinueManagerModule), nameof(ContinueManagerModule.UpdateContinueState))]
+        [HarmonyPostfix]
+        private static void OnUpdateContinueState(ContinueManagerModule __instance)
+        {
+            if (MatchSkipManager.LiveContinueManager == null)
+                MatchSkipManager.LiveContinueManager = __instance;
+        }
+
+        [HarmonyPatch(typeof(ContinueManagerModule), nameof(ContinueManagerModule.ProcessInstantResult))]
+        [HarmonyPrefix]
+        private static void OnProcessInstantResult(InstantResultEvent instantResultEvent)
+        {
+            if (instantResultEvent == null) return;
+            try
+            {
+                if (instantResultEvent.TacticReference != null)
+                    MatchSkipManager.LatestTacticRef = instantResultEvent.TacticReference;
+
+                if (MatchSkipManager.ForceNoMatchPlanEnabled)
+                {
+                    instantResultEvent.DataToSend = MatchSkipManager.BuildNoMatchPlanPayload();
+                }
+            }
+            catch { }
+        }
+
+        [HarmonyPatch(typeof(ContinueManagerModule), nameof(ContinueManagerModule.ProcessConfirmTeamSelection))]
+        [HarmonyPrefix]
+        private static bool OnProcessConfirmTeamSelection(ContinueManagerModule __instance, ConfirmTeamSelectionEvent confirmTeamSelectionEvent)
+        {
+            MatchSkipManager.LiveContinueManager = __instance;
+            if (!MatchSkipManager.SpacebarAutoSkipEnabled || confirmTeamSelectionEvent == null)
+                return true;
+
+            try
+            {
+                if (confirmTeamSelectionEvent.UsingInstantResult || confirmTeamSelectionEvent.TeamSelectionCancelled)
+                    return true;
+                if (__instance.m_isProcessingInstantResult)
+                    return true;
+
+                if (MatchSkipManager.TriggerInstantResultSkip(__instance, confirmTeamSelectionEvent.TacticReference, "SubmitTeam"))
+                    return false; // Intercept normal match entry -> run Instant Result instead!
+            }
+            catch (Exception ex)
+            {
+                Plugin.Logger?.LogWarning($"[ContinueHooks] OnProcessConfirmTeamSelection err: {ex.Message}");
+            }
+            return true;
+        }
+
+        [HarmonyPatch(typeof(ContinueManagerModule), nameof(ContinueManagerModule.ProcessCurrentContinueFlowState), new[] { typeof(ContinueGameEvent) })]
+        [HarmonyPrefix]
+        private static bool OnProcessContinueGame(ContinueManagerModule __instance, ContinueGameEvent evt)
+        {
+            MatchSkipManager.LiveContinueManager = __instance;
+            if (!MatchSkipManager.SpacebarAutoSkipEnabled)
+                return true;
+
+            try
+            {
+                if (__instance.m_isProcessingInstantResult)
+                    return true;
+
+                if (MatchSkipManager.IsOnPreMatchScreen(__instance))
+                {
+                    if (MatchSkipManager.TriggerInstantResultSkip(__instance, null, "Spacebar"))
+                        return false; // Spacebar on Pre-Match screen -> Instant Result (No Match Plan)!
+                }
+            }
+            catch (Exception ex)
+            {
+                Plugin.Logger?.LogWarning($"[ContinueHooks] OnProcessContinueGame err: {ex.Message}");
+            }
+            return true;
         }
     }
 }

@@ -45,6 +45,7 @@ namespace FM27Assistant
         public const int RefTypeEditorField = 43;
         public const int RefTypeGame = 54;
         public const int RefTypeIgeMovePerson = 57;
+        public const int RefTypeTeamTactic = 126;
         public const int RefTypeTransferActivity = 131;
         public const int RefTypeTransferOffer = 134;
         public const int RefTypeTransferOfferClause = 136;
@@ -92,6 +93,11 @@ namespace FM27Assistant
         public const uint PropOfferFee2 = 1181767032;
         public const uint PropGameCurrentManager = 1195603277;
         public const uint PropGameCurrentManagerClubTeam = 1129145204;
+
+        // Instant Result / Team Tactic keys
+        public const uint KeyTacticSlot = 1651271022;
+        public const uint PropUsingInstantResult = 1345411444;
+        public const uint PropTeamSelectionCancelled = 1815177573;
 
         public static TypedValue DynInt(int v)
         {
@@ -182,6 +188,24 @@ namespace FM27Assistant
             pairs.Add(new InteropReference.Pair(KeyClub, clubUid));
             pairs.Add(new InteropReference.Pair(KeyIndx, offerIndex));
             return new TransferActivityTransferOfferReference(pairs);
+        }
+
+        public static TeamTacticReference BuildTeamTacticRef(int sessionGuid, int teamUid, int tacticSlot = 1)
+        {
+            var pairs = new Il2CppSystem.Collections.Generic.List<InteropReference.Pair>();
+            pairs.Add(new InteropReference.Pair(KeyRefType, RefTypeTeamTactic));
+            pairs.Add(new InteropReference.Pair(KeyGuid, sessionGuid));
+            pairs.Add(new InteropReference.Pair(KeyTacticSlot, tacticSlot));
+            pairs.Add(new InteropReference.Pair(KeyDref, teamUid));
+            return new TeamTacticReference(pairs);
+        }
+
+        public static DynamicReference BuildConfirmTeamSelectionPayload(bool usingInstantResult, bool cancelled = false)
+        {
+            var dr = new DynamicReference();
+            dr[PropUsingInstantResult] = DynBool(usingInstantResult);
+            dr[PropTeamSelectionCancelled] = DynBool(cancelled);
+            return dr;
         }
 
         public static DynamicReference BuildDisplayPropValue(string display, int propValue)

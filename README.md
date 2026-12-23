@@ -1,4 +1,4 @@
-# FM27 Assistant (`v0.4.2`)
+# FM27 Assistant (`v0.5.0`)
 
 专为 **Football Manager 27（Steam PC 版）全托管玩法** 打造的 BepInEx 6 (IL2CPP) 私人辅助 Mod。  
 基于 FM27 官方 `GameInteropSubsystem` / `SI.Bindable.Bindings` 通信协议与官方核武（IGE）通道实现，**无硬编码内存地址偏移**，抗小版本更新能力强。
@@ -32,7 +32,14 @@
 - **Auto-Zero Loan Terms**：在 TransferRoom 推荐租借（选择租借页签）时，自动把上场/未上场月费清零（`£0`）、上场/未上场工资承担比例清零（`0%`），大幅提高低级别和同级球队报价率。
 - **智能评分与一键审批（忽略工资与费用）**：扫描当前活跃租借报价，严格按 **承诺出场时间（重要/常规首发 > 轮换 > 替补 > 边缘）+ 租期长度 + 杯赛资格 + 可召回条款** 评分，一键接受最优的 1–2 份报价并拒绝差报价，支持 `Auto-Approve` 自动审批。
 
-### 4. 协议抓包与调试工具（`4.Dev`）
+### 4. 空格自动跳过比赛（`4.Match`）
+专为全托管玩家打造的「一路按空格过整赛季」体验：
+- **默认/锁定「不使用比赛计划」（`-1`）**：严格按你的当前战术由满属性助教执行，避免内置预设擅自篡改心态/防线。
+- **Spacebar Auto-Skip Match**：挂钩 `ContinueManagerModule`，在赛前提交阵容界面按**空格**（或点提交阵容）自动拦截进入球场，直接触发原生 **Instant Result（即时结果）**；想手打决赛时一键关掉开关即可。
+- **Auto-QuickPick XI Before Skip**：跳过前自动发一次 `EventFmxQuickPick` 补齐伤病/停赛空缺，防止弹窗卡住空格。
+- 支持 **`F5`** 一键立即跳过当前比赛。
+
+### 5. 协议抓包与调试工具（`5.Dev`）
 用于版本更新后的快速自检与适配：
 - **Deep Record (`F8`)**：录制真实 `SendEvent` / `UpdateChannelData` / `TryGetActionHandler` 流量到 `我的文档\Sports Interactive\Football Manager 27\FM27Assistant\logs\spy_log_v4.txt`。
 - **Live State Dump (`F10`)**：实时导出当前打开的 Bindings 通道与值快照。
@@ -45,6 +52,7 @@
 
 | 快捷键 | 功能 |
 | :--- | :--- |
+| `F5` | 立即跳过当前比赛（使用「不使用比赛计划」） |
 | `F6` | 立即排布未来 8 周自定义训练计划 |
 | `F7` | 一键召唤并满属性锁定全部核心职员 |
 | `F8` | 开始 / 停止协议录制 |
@@ -79,6 +87,7 @@
 | `CoreTeamManager.cs` | 模块 A：核心职员花名册、Smart Learn、防重复召唤与 Auto-Guard |
 | `StaffEditorService.cs` | 模块 A：官方 IGE 节点树动态遍历、属性/合同/关系一键改造 |
 | `LoanManager.cs` | 模块 C：租借条款自动清零、报价智能评分与自动审批 |
+| `MatchSkipManager.cs` | 模块 D：空格自动跳过比赛、赛前自动补人、锁定「不使用比赛计划」 |
 | `OverlayUI.cs` | 纯 IMGUI + Win32 鼠标桥接悬浮面板（兼容 Unity 6 InputSystem） |
 | `build.ps1` | Roslyn `csc.exe` 一键编译与热替换部署脚本 |
 | `core_team.txt` | 核心职员名单示例/备份（格式：`PersonUID|JobID|JobName|Note`） |

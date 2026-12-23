@@ -24,6 +24,7 @@ namespace FM27Assistant
         [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
 
         private const int VK_LBUTTON = 0x01;
+        private const int VK_F5 = 0x74;
         private const int VK_F6 = 0x75;
         private const int VK_F7 = 0x76;
         private const int VK_F8 = 0x77;
@@ -32,7 +33,7 @@ namespace FM27Assistant
 
         private uint _selfPid = 0;
         private bool _visible = true;
-        private bool _f6Was, _f7Was, _f8Was, _f9Was, _f10Was;
+        private bool _f5Was, _f6Was, _f7Was, _f8Was, _f9Was, _f10Was;
         private bool _lmbWasDown = false;
         private bool _clickPending = false;
         private Vector2 _mouseGuiPos = Vector2.zero;
@@ -42,9 +43,9 @@ namespace FM27Assistant
 
         private bool _posInit = false;
         private bool _loggedGuiErr = false;
-        private int _activeTab = 0; // 0=Training, 1=Core Team, 2=Smart Loan, 3=Spy/Dev
+        private int _activeTab = 0; // 0=Training, 1=Core Team, 2=Smart Loan, 3=Match Skip, 4=Spy/Dev
 
-        private Rect _winRect = new Rect(24, 90, 425, 495);
+        private Rect _winRect = new Rect(24, 90, 445, 495);
 
         private void Awake()
         {
@@ -119,6 +120,10 @@ namespace FM27Assistant
             }
 
             UpdateWin32Mouse();
+
+            bool f5 = (GetAsyncKeyState(VK_F5) & 0x8000) != 0;
+            if (f5 && !_f5Was) MatchSkipManager.TriggerInstantResultSkip(null, null, "Hotkey-F5");
+            _f5Was = f5;
 
             bool f6 = (GetAsyncKeyState(VK_F6) & 0x8000) != 0;
             if (f6 && !_f6Was) TrainingManager.EnqueueApplyWeeks(8, false);
@@ -218,17 +223,19 @@ namespace FM27Assistant
                 GUI.Label(new Rect(x, y, w, 20f), $"Date: {TrainingManager.LatestGameDateStr} | RPC:{BindChannelClient.ActiveCount}");
                 y += 24f;
 
-                // 4 Tabs
-                float tw = (w - 12f) / 4f;
+                // 5 Tabs
+                float tw = (w - 16f) / 5f;
                 DrawTabBtn(new Rect(x, y, tw, 28f), "1.Train", 0);
                 DrawTabBtn(new Rect(x + (tw + 4f), y, tw, 28f), "2.Team", 1);
                 DrawTabBtn(new Rect(x + (tw + 4f) * 2f, y, tw, 28f), "3.Loan", 2);
-                DrawTabBtn(new Rect(x + (tw + 4f) * 3f, y, tw, 28f), "4.Dev", 3);
+                DrawTabBtn(new Rect(x + (tw + 4f) * 3f, y, tw, 28f), "4.Match", 3);
+                DrawTabBtn(new Rect(x + (tw + 4f) * 4f, y, tw, 28f), "5.Dev", 4);
                 y += 36f;
 
                 if (_activeTab == 0) DrawTrainingTab(x, y, w);
                 else if (_activeTab == 1) DrawCoreTeamTab(x, y, w);
                 else if (_activeTab == 2) DrawLoanTab(x, y, w);
+                else if (_activeTab == 3) DrawMatchSkipTab(x, y, w);
                 else DrawSpyTab(x, y, w);
 
                 if (Event.current != null && Event.current.type == EventType.Repaint)
@@ -429,6 +436,52 @@ namespace FM27Assistant
 
             float bottomY = _winRect.y + _winRect.height - 64f;
             GUI.Label(new Rect(x, bottomY, w, 54f), LoanManager.Status);
+        }
+
+        private void DrawMatchSkipTab(float x, float y, float w)
+        {
+            bool sp = HitToggle(new Rect(x, y, w, 28f), MatchSkipManager.SpacebarAutoSkipEnabled,
+                "Spacebar Auto-Skip Match (Instant Result on Pre-Match)");
+            if (sp != MatchSkipManager.SpacebarAutoSkipEnabled)
+            {
+                MatchSkipManager.SpacebarAutoSkipEnabled = sp;
+                MatchSkipManager.SaveConfig();
+                MatchSkipManager.Status = sp ? "Spacebar Auto-Skip ON!" : "Spacebar Auto-Skip OFF (play manually).";
+            }
+            y += 34f;
+
+            bool qp = HitToggle(new Rect(x, y, w, 28f), MatchSkipManager.AutoQuickPickEnabled,
+                "Auto-QuickPick XI Before Skip (clears injuries/bans)");
+            if (qp != MatchSkipManager.AutoQuickPickEnabled)
+            {
+                MatchSkipManager.AutoQuickPickEnabled = qp;
+                MatchSkipManager.SaveConfig();
+            }
+            y += 34f;
+
+            bool np = HitToggle(new Rect(x, y, w, 28f), MatchSkipManager.ForceNoMatchPlanEnabled,
+                "Default/Force 'Do Not Use Match Plan' (-1)");
+            if (np != MatchSkipManager.ForceNoMatchPlanEnabled)
+            {
+                MatchSkipManager.ForceNoMatchPlanEnabled = np;
+                MatchSkipManager.SaveConfig();
+            }
+            y += 40f;
+
+            var green = new Color(0.18f, 0.58f, 0.32f, 1f);
+            if (HitButton(new Rect(x, y, w, 36f), "SKIP MATCH NOW (No Match Plan) [F5]", green))
+            {
+                MatchSkipManager.TriggerInstantResultSkip(null, null, "Button");
+            }
+            y += 44f;
+
+            bool preMatch = MatchSkipManager.IsOnPreMatchScreen(MatchSkipManager.LiveContinueManager);
+            GUI.Label(new Rect(x, y, w, 22f), $"Pre-Match Screen: {(preMatch ? "DETECTED" : "No")} | Skipped: {MatchSkipManager.MatchesSkippedCount}");
+            y += 24f;
+            GUI.Label(new Rect(x, y, w, 22f), $"ContinueMgr: {(MatchSkipManager.LiveContinueManager != null ? "Linked" : "Waiting")} | TacticRef: {(MatchSkipManager.LatestTacticRef != null ? "OK" : "Auto")}");
+            y += 30f;
+
+            GUI.Label(new Rect(x, y, w, 72f), MatchSkipManager.Status);
         }
 
         private void DrawSpyTab(float x, float y, float w)
