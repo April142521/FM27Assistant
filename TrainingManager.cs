@@ -11,7 +11,7 @@ namespace FM27Assistant
 {
     internal static class TrainingManager
     {
-        private static readonly string ConfigPath = @"d:\gemini\mods\fm27\FM27Assistant\training_config.txt";
+        private static readonly string ConfigPath = Path.Combine(Plugin.DataDir, "training_config.txt");
 
         // Default: Zergos v5 Part-Time (#1, #2). Switchable to Realistic (#1..#5) or any custom UniqueIds
         public static string RotationText = "1,2";

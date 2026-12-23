@@ -18,8 +18,8 @@ namespace FM27Assistant
 
     internal static class CoreTeamManager
     {
-        private static readonly string RosterPath = @"d:\gemini\mods\fm27\FM27Assistant\core_team.txt";
-        private static readonly string ConfigPath = @"d:\gemini\mods\fm27\FM27Assistant\core_team_config.txt";
+        private static readonly string RosterPath = Path.Combine(Plugin.DataDir, "core_team.txt");
+        private static readonly string ConfigPath = Path.Combine(Plugin.DataDir, "core_team_config.txt");
 
         public static readonly List<CoreStaffMember> Roster = new List<CoreStaffMember>();
         public static bool SmartLearnEnabled = true;

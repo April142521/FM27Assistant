@@ -20,7 +20,7 @@ namespace FM27Assistant
     [BepInPlugin(PluginGuid, PluginName, PluginVersion)]
     public class Plugin : BasePlugin
     {
-        public const string PluginGuid = "com.miyaz.fm27assistant";
+        public const string PluginGuid = "com.april142521.fm27assistant";
         public const string PluginName = "FM27 Assistant";
         public const string PluginVersion = "0.4.2";
 
@@ -42,7 +42,10 @@ namespace FM27Assistant
         internal static int CurrentClubUid = 0;
 
         private static float _nextCtxRefresh = 0f;
-        private static readonly string LogDir = @"d:\gemini\mods\fm27\FM27Assistant\dist";
+        internal static readonly string DataDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            "Sports Interactive", "Football Manager 27", "FM27Assistant");
+        internal static readonly string LogDir = Path.Combine(DataDir, "logs");
         internal static readonly string SpyLogPath = Path.Combine(LogDir, "spy_log_v4.txt");
         private static readonly object FileLock = new object();
 
@@ -61,6 +64,7 @@ namespace FM27Assistant
         public override void Load()
         {
             Logger = Log;
+            Directory.CreateDirectory(DataDir);
             Directory.CreateDirectory(LogDir);
 
             TrainingManager.LoadConfig();

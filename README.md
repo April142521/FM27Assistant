@@ -34,8 +34,10 @@
 
 ### 4. 协议抓包与调试工具（`4.Dev`）
 用于版本更新后的快速自检与适配：
-- **Deep Record (`F8`)**：录制真实 `SendEvent` / `UpdateChannelData` / `TryGetActionHandler` 流量到 `dist/spy_log_v4.txt`。
+- **Deep Record (`F8`)**：录制真实 `SendEvent` / `UpdateChannelData` / `TryGetActionHandler` 流量到 `我的文档\Sports Interactive\Football Manager 27\FM27Assistant\logs\spy_log_v4.txt`。
 - **Live State Dump (`F10`)**：实时导出当前打开的 Bindings 通道与值快照。
+
+> **配置与名单持久化位置**：所有配置文件与 `core_team.txt` 默认保存在 `我的文档\Sports Interactive\Football Manager 27\FM27Assistant\`，独立于 Steam 游戏目录，重装游戏或验证文件完整性也不会丢失。
 
 ---
 
@@ -79,4 +81,11 @@
 | `LoanManager.cs` | 模块 C：租借条款自动清零、报价智能评分与自动审批 |
 | `OverlayUI.cs` | 纯 IMGUI + Win32 鼠标桥接悬浮面板（兼容 Unity 6 InputSystem） |
 | `build.ps1` | Roslyn `csc.exe` 一键编译与热替换部署脚本 |
-| `core_team.txt` | 个人核心职员名单备份（格式：`PersonUID|JobID|JobName|Note`） |
+| `core_team.txt` | 核心职员名单示例/备份（格式：`PersonUID|JobID|JobName|Note`） |
+| `LICENSE` | MIT 开源协议 |
+
+---
+
+## 开源协议
+
+本项目采用 [MIT License](LICENSE) 开源（仅公开源码供学习与个人自编译，不提供预编译二进制 Release）。

@@ -25,7 +25,7 @@ namespace FM27Assistant
     /// </summary>
     internal static class StaffEditorService
     {
-        private static readonly string MapDumpPath = @"d:\gemini\mods\fm27\FM27Assistant\dist\ige_field_map.txt";
+        private static readonly string MapDumpPath = Path.Combine(Plugin.LogDir, "ige_field_map.txt");
 
         private sealed class EditJob
         {

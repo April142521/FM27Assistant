@@ -37,7 +37,7 @@ namespace FM27Assistant
     /// </summary>
     internal static class LoanManager
     {
-        private static readonly string ConfigPath = @"d:\gemini\mods\fm27\FM27Assistant\loan_config.txt";
+        private static readonly string ConfigPath = Path.Combine(Plugin.DataDir, "loan_config.txt");
 
         public static bool AutoZeroTermsEnabled = true;
         public static bool AutoApproveEnabled = false;
