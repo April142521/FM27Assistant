@@ -1,0 +1,470 @@
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+using UnityEngine;
+
+namespace FM27Assistant
+{
+    public class OverlayBehaviour : MonoBehaviour
+    {
+        public OverlayBehaviour(IntPtr ptr) : base(ptr) { }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct POINT { public int X; public int Y; }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct RECT { public int Left, Top, Right, Bottom; }
+
+        [DllImport("kernel32.dll")] private static extern uint GetCurrentProcessId();
+        [DllImport("user32.dll")] private static extern short GetAsyncKeyState(int vKey);
+        [DllImport("user32.dll")] private static extern bool GetCursorPos(out POINT lpPoint);
+        [DllImport("user32.dll")] private static extern bool ScreenToClient(IntPtr hWnd, ref POINT lpPoint);
+        [DllImport("user32.dll")] private static extern bool GetClientRect(IntPtr hWnd, out RECT lpRect);
+        [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint processId);
+
+        private const int VK_LBUTTON = 0x01;
+        private const int VK_F6 = 0x75;
+        private const int VK_F7 = 0x76;
+        private const int VK_F8 = 0x77;
+        private const int VK_F9 = 0x78;
+        private const int VK_F10 = 0x79;
+
+        private uint _selfPid = 0;
+        private bool _visible = true;
+        private bool _f6Was, _f7Was, _f8Was, _f9Was, _f10Was;
+        private bool _lmbWasDown = false;
+        private bool _clickPending = false;
+        private Vector2 _mouseGuiPos = Vector2.zero;
+        private Vector2 _clickGuiPos = Vector2.zero;
+        private bool _dragging = false;
+        private Vector2 _dragOffset = Vector2.zero;
+
+        private bool _posInit = false;
+        private bool _loggedGuiErr = false;
+        private int _activeTab = 0; // 0=Training, 1=Core Team, 2=Smart Loan, 3=Spy/Dev
+
+        private Rect _winRect = new Rect(24, 90, 425, 495);
+
+        private void Awake()
+        {
+            _selfPid = GetCurrentProcessId();
+        }
+
+        private bool UpdateWin32Mouse()
+        {
+            IntPtr fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero) return false;
+            GetWindowThreadProcessId(fg, out uint fgPid);
+            if (_selfPid == 0) _selfPid = GetCurrentProcessId();
+            if (fgPid != _selfPid)
+            {
+                _dragging = false;
+                _lmbWasDown = false;
+                return false;
+            }
+
+            if (!GetCursorPos(out POINT pt)) return false;
+            if (!ScreenToClient(fg, ref pt)) return false;
+            if (!GetClientRect(fg, out RECT rc)) return false;
+
+            int cw = rc.Right - rc.Left;
+            int ch = rc.Bottom - rc.Top;
+            if (cw <= 0 || ch <= 0 || Screen.width <= 0 || Screen.height <= 0) return false;
+
+            float gx = pt.X * ((float)Screen.width / cw);
+            float gy = pt.Y * ((float)Screen.height / ch);
+            _mouseGuiPos = new Vector2(gx, gy);
+
+            bool lmbDown = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+            bool justPressed = lmbDown && !_lmbWasDown;
+            bool justReleased = !lmbDown && _lmbWasDown;
+            _lmbWasDown = lmbDown;
+
+            if (_visible)
+            {
+                var headerRect = new Rect(_winRect.x, _winRect.y, _winRect.width, 26f);
+                if (justPressed && headerRect.Contains(_mouseGuiPos))
+                {
+                    _dragging = true;
+                    _dragOffset = _mouseGuiPos - new Vector2(_winRect.x, _winRect.y);
+                }
+                else if (justReleased)
+                {
+                    _dragging = false;
+                }
+
+                if (_dragging && lmbDown)
+                {
+                    _winRect.x = Mathf.Clamp(_mouseGuiPos.x - _dragOffset.x, 0, Math.Max(0, Screen.width - _winRect.width));
+                    _winRect.y = Mathf.Clamp(_mouseGuiPos.y - _dragOffset.y, 0, Math.Max(0, Screen.height - _winRect.height));
+                }
+                else if (justPressed && _winRect.Contains(_mouseGuiPos))
+                {
+                    _clickPending = true;
+                    _clickGuiPos = _mouseGuiPos;
+                }
+            }
+
+            return true;
+        }
+
+        private void Update()
+        {
+            if (!_posInit && Screen.width > 450)
+            {
+                _winRect.x = Screen.width - _winRect.width - 24;
+                _winRect.y = 95;
+                _posInit = true;
+            }
+
+            UpdateWin32Mouse();
+
+            bool f6 = (GetAsyncKeyState(VK_F6) & 0x8000) != 0;
+            if (f6 && !_f6Was) TrainingManager.EnqueueApplyWeeks(8, false);
+            _f6Was = f6;
+
+            bool f7 = (GetAsyncKeyState(VK_F7) & 0x8000) != 0;
+            if (f7 && !_f7Was) CoreTeamManager.EnqueueSummonAll(alsoMaxAndLock: true, fullMax: true);
+            _f7Was = f7;
+
+            bool f8 = (GetAsyncKeyState(VK_F8) & 0x8000) != 0;
+            if (f8 && !_f8Was) Plugin.ToggleRecording();
+            _f8Was = f8;
+
+            bool f9 = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
+            if (f9 && !_f9Was) _visible = !_visible;
+            _f9Was = f9;
+
+            bool f10 = (GetAsyncKeyState(VK_F10) & 0x8000) != 0;
+            if (f10 && !_f10Was) Plugin.DumpLiveState("hotkey");
+            _f10Was = f10;
+
+            float now = Time.realtimeSinceStartup;
+            Plugin.RefreshLiveContextFromBindings(now);
+            BindChannelClient.Tick(now);
+            TrainingManager.Tick(now);
+            CoreTeamManager.Tick(now);
+            LoanManager.Tick(now);
+        }
+
+        private bool HitButton(Rect r, string label, Color? baseColor = null)
+        {
+            bool hover = r.Contains(_mouseGuiPos);
+            Color prev = GUI.backgroundColor;
+            if (baseColor.HasValue)
+            {
+                Color c = baseColor.Value;
+                GUI.backgroundColor = hover ? new Color(Mathf.Min(1f, c.r + 0.18f), Mathf.Min(1f, c.g + 0.18f), Mathf.Min(1f, c.b + 0.18f), 1f) : c;
+            }
+            else if (hover)
+            {
+                GUI.backgroundColor = new Color(0.35f, 0.62f, 0.95f, 1f);
+            }
+
+            bool legacyClick = GUI.Button(r, label);
+            GUI.backgroundColor = prev;
+
+            bool win32Click = false;
+            if (_clickPending && r.Contains(_clickGuiPos))
+            {
+                _clickPending = false;
+                win32Click = true;
+            }
+            return legacyClick || win32Click;
+        }
+
+        private bool HitToggle(Rect r, bool current, string label)
+        {
+            bool hover = r.Contains(_mouseGuiPos);
+            Color prev = GUI.backgroundColor;
+            if (hover) GUI.backgroundColor = new Color(0.35f, 0.62f, 0.95f, 1f);
+            else if (current) GUI.backgroundColor = new Color(0.18f, 0.45f, 0.30f, 1f);
+            string mark = current ? "[ON]  " : "[OFF] ";
+            bool legacyClick = GUI.Button(r, mark + label);
+            GUI.backgroundColor = prev;
+
+            bool win32Click = false;
+            if (_clickPending && r.Contains(_clickGuiPos))
+            {
+                _clickPending = false;
+                win32Click = true;
+            }
+            return (legacyClick || win32Click) ? !current : current;
+        }
+
+        private void OnGUI()
+        {
+            if (!_visible) return;
+            try
+            {
+                Color prevBg = GUI.backgroundColor;
+                GUI.backgroundColor = new Color(0.06f, 0.08f, 0.11f, 0.98f);
+                GUI.Box(_winRect, "");
+                GUI.Box(_winRect, "");
+                GUI.Box(_winRect, "");
+
+                GUI.backgroundColor = new Color(0.16f, 0.28f, 0.45f, 1f);
+                GUI.Box(new Rect(_winRect.x, _winRect.y, _winRect.width, 26f), $"FM27 Assistant v{Plugin.PluginVersion}  [Drag | F9 Hide]");
+                GUI.backgroundColor = prevBg;
+
+                float x = _winRect.x + 12f;
+                float w = _winRect.width - 24f;
+                float y = _winRect.y + 32f;
+
+                string ready = (Plugin.LiveInterop != null && Plugin.CurrentTeamUid > 0) ? "READY" : "Waiting";
+                GUI.Label(new Rect(x, y, w, 20f), $"{ready} | Team:{Plugin.CurrentTeamUid} Club:{Plugin.CurrentClubUid} Mgr:{Plugin.HumanUid}");
+                y += 20f;
+                GUI.Label(new Rect(x, y, w, 20f), $"Date: {TrainingManager.LatestGameDateStr} | RPC:{BindChannelClient.ActiveCount}");
+                y += 24f;
+
+                // 4 Tabs
+                float tw = (w - 12f) / 4f;
+                DrawTabBtn(new Rect(x, y, tw, 28f), "1.Train", 0);
+                DrawTabBtn(new Rect(x + (tw + 4f), y, tw, 28f), "2.Team", 1);
+                DrawTabBtn(new Rect(x + (tw + 4f) * 2f, y, tw, 28f), "3.Loan", 2);
+                DrawTabBtn(new Rect(x + (tw + 4f) * 3f, y, tw, 28f), "4.Dev", 3);
+                y += 36f;
+
+                if (_activeTab == 0) DrawTrainingTab(x, y, w);
+                else if (_activeTab == 1) DrawCoreTeamTab(x, y, w);
+                else if (_activeTab == 2) DrawLoanTab(x, y, w);
+                else DrawSpyTab(x, y, w);
+
+                if (Event.current != null && Event.current.type == EventType.Repaint)
+                {
+                    _clickPending = false;
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!_loggedGuiErr)
+                {
+                    _loggedGuiErr = true;
+                    Plugin.Logger?.LogError($"OnGUI error: {ex}");
+                }
+            }
+        }
+
+        private void DrawTabBtn(Rect r, string label, int tabIdx)
+        {
+            Color? col = _activeTab == tabIdx ? new Color(0.20f, 0.50f, 0.85f, 1f) : (Color?)null;
+            if (HitButton(r, label, col))
+                _activeTab = tabIdx;
+        }
+
+        private void DrawTrainingTab(float x, float y, float w)
+        {
+            float hw = (w - 8f) * 0.5f;
+            float tw = (w - 12f) / 3f;
+
+            GUI.Label(new Rect(x, y, w, 22f), $"Rotation IDs: [ {TrainingManager.RotationText} ]  (Last manual: {TrainingManager.LastSeenScheduleId})");
+            y += 24f;
+
+            if (HitButton(new Rect(x, y, hw, 28f), "Preset: Part-Time (1,2)"))
+            {
+                TrainingManager.RotationText = "1,2";
+                TrainingManager.SaveConfig();
+                TrainingManager.Status = "Preset set: 1,2 (Zergos Part-Time)";
+            }
+            if (HitButton(new Rect(x + hw + 8f, y, hw, 28f), "Preset: Full (1,2,3,4,5)"))
+            {
+                TrainingManager.RotationText = "1,2,3,4,5";
+                TrainingManager.SaveConfig();
+                TrainingManager.Status = "Preset set: 1..5 (Zergos Realistic)";
+            }
+            y += 34f;
+
+            if (HitButton(new Rect(x, y, tw, 26f), "+ Add Last ID"))
+            {
+                if (TrainingManager.LastSeenScheduleId > 0)
+                {
+                    var cur = TrainingManager.ParseRotationIds();
+                    var sb = new StringBuilder();
+                    for (int i = 0; i < cur.Length; i++) { if (i > 0) sb.Append(','); sb.Append(cur[i]); }
+                    sb.Append(',').Append(TrainingManager.LastSeenScheduleId);
+                    TrainingManager.RotationText = sb.ToString();
+                    TrainingManager.SaveConfig();
+                    TrainingManager.Status = "Added ID " + TrainingManager.LastSeenScheduleId;
+                }
+                else TrainingManager.Status = "Apply 1 schedule manually first to detect its ID.";
+            }
+            if (HitButton(new Rect(x + tw + 6f, y, tw, 26f), "Set = Last ID"))
+            {
+                if (TrainingManager.LastSeenScheduleId > 0)
+                {
+                    TrainingManager.RotationText = TrainingManager.LastSeenScheduleId.ToString();
+                    TrainingManager.SaveConfig();
+                    TrainingManager.Status = "Set single ID: " + TrainingManager.LastSeenScheduleId;
+                }
+                else TrainingManager.Status = "Apply 1 schedule manually first to detect its ID.";
+            }
+            if (HitButton(new Rect(x + (tw + 6f) * 2f, y, tw, 26f), "Pop Last"))
+            {
+                var cur = TrainingManager.ParseRotationIds();
+                if (cur.Length > 1)
+                {
+                    var sb = new StringBuilder();
+                    for (int i = 0; i < cur.Length - 1; i++) { if (i > 0) sb.Append(','); sb.Append(cur[i]); }
+                    TrainingManager.RotationText = sb.ToString();
+                    TrainingManager.SaveConfig();
+                    TrainingManager.Status = "Removed last ID.";
+                }
+            }
+            y += 36f;
+
+            var green = new Color(0.18f, 0.58f, 0.32f, 1f);
+            if (HitButton(new Rect(x, y, hw, 36f), "Apply Next 8 Wks (F6)", green))
+                TrainingManager.EnqueueApplyWeeks(8, false);
+            if (HitButton(new Rect(x + hw + 8f, y, hw, 36f), "Apply 52 Wks (1 Yr)", green))
+                TrainingManager.EnqueueApplyWeeks(52, false);
+            y += 44f;
+
+            bool autoNow = HitToggle(new Rect(x, y, w, 28f), TrainingManager.AutoMaintainEnabled,
+                "Auto-Maintain Weekly (also on club switch)");
+            if (autoNow != TrainingManager.AutoMaintainEnabled)
+            {
+                TrainingManager.AutoMaintainEnabled = autoNow;
+                TrainingManager.SaveConfig();
+                TrainingManager.Status = autoNow ? "Auto-Maintain ON!" : "Auto-Maintain OFF.";
+            }
+            y += 36f;
+
+            GUI.Label(new Rect(x, y, w, 80f), TrainingManager.Status);
+        }
+
+        private void DrawCoreTeamTab(float x, float y, float w)
+        {
+            float hw = (w - 8f) * 0.5f;
+
+            bool sl = HitToggle(new Rect(x, y, hw, 26f), CoreTeamManager.SmartLearnEnabled, "Smart Learn");
+            if (sl != CoreTeamManager.SmartLearnEnabled) { CoreTeamManager.SmartLearnEnabled = sl; CoreTeamManager.SaveConfig(); }
+
+            bool ag = HitToggle(new Rect(x + hw + 8f, y, hw, 26f), CoreTeamManager.AutoGuardEnabled, "Auto-Guard");
+            if (ag != CoreTeamManager.AutoGuardEnabled)
+            {
+                CoreTeamManager.AutoGuardEnabled = ag;
+                CoreTeamManager.SaveConfig();
+                CoreTeamManager.Status = ag ? "Auto-Guard ON (Follow club + Anti-Poach)!" : "Auto-Guard OFF.";
+            }
+            y += 32f;
+
+            var orange = new Color(0.80f, 0.44f, 0.14f, 1f);
+            if (HitButton(new Rect(x, y, w, 34f), $"SUMMON + MAX & LOCK ALL ({CoreTeamManager.Roster.Count}) [F7]", orange))
+            {
+                CoreTeamManager.EnqueueSummonAll(alsoMaxAndLock: true, fullMax: true);
+            }
+            y += 40f;
+
+            var blue = new Color(0.20f, 0.45f, 0.72f, 1f);
+            if (HitButton(new Rect(x, y, hw, 28f), "Summon Only", blue))
+                CoreTeamManager.EnqueueSummonAll(alsoMaxAndLock: false, fullMax: false);
+
+            var purple = new Color(0.55f, 0.25f, 0.68f, 1f);
+            if (HitButton(new Rect(x + hw + 8f, y, hw, 28f), "Max & Lock Only", purple))
+                CoreTeamManager.EnqueueMaxAndLockAll(fullMax: true);
+            y += 34f;
+
+            GUI.Label(new Rect(x, y, w, 20f), $"Registered Core Staff ({CoreTeamManager.Roster.Count}):");
+            y += 22f;
+
+            int showMax = Math.Min(CoreTeamManager.Roster.Count, 6);
+            for (int i = 0; i < showMax; i++)
+            {
+                var m = CoreTeamManager.Roster[i];
+                GUI.Label(new Rect(x, y, w - 58f, 22f), $"{i + 1}. UID {m.PersonUid} | Job={m.JobId} ({m.JobName})");
+                if (HitButton(new Rect(x + w - 54f, y, 54f, 20f), "Del"))
+                {
+                    CoreTeamManager.RemoveStaffAt(i);
+                    break;
+                }
+                y += 23f;
+            }
+            if (CoreTeamManager.Roster.Count > showMax)
+            {
+                GUI.Label(new Rect(x, y, w, 20f), $"...+{CoreTeamManager.Roster.Count - showMax} more in core_team.txt");
+            }
+
+            float bottomY = _winRect.y + _winRect.height - 76f;
+            string st = StaffEditorService.IsBusy ? StaffEditorService.Status : CoreTeamManager.Status;
+            GUI.Label(new Rect(x, bottomY, w, 66f), st);
+        }
+
+        private void DrawLoanTab(float x, float y, float w)
+        {
+            float hw = (w - 8f) * 0.5f;
+
+            bool az = HitToggle(new Rect(x, y, w, 26f), LoanManager.AutoZeroTermsEnabled,
+                "Auto-Zero Loan Terms (£0 fee & 0% wage on Loan tab)");
+            if (az != LoanManager.AutoZeroTermsEnabled) { LoanManager.AutoZeroTermsEnabled = az; LoanManager.SaveConfig(); }
+            y += 32f;
+
+            bool aa = HitToggle(new Rect(x, y, hw, 26f), LoanManager.AutoApproveEnabled, "Auto-Approve");
+            if (aa != LoanManager.AutoApproveEnabled) { LoanManager.AutoApproveEnabled = aa; LoanManager.SaveConfig(); }
+
+            bool af = HitToggle(new Rect(x + hw + 8f, y, hw, 26f), LoanManager.AllowFringeIfOnlyOption, "Allow Fringe");
+            if (af != LoanManager.AllowFringeIfOnlyOption) { LoanManager.AllowFringeIfOnlyOption = af; LoanManager.SaveConfig(); }
+            y += 34f;
+
+            var blue = new Color(0.20f, 0.48f, 0.75f, 1f);
+            if (HitButton(new Rect(x, y, hw, 32f), "Zero Loan Terms Now", blue))
+                LoanManager.ZeroCurrentLoanOfferTerms();
+
+            if (HitButton(new Rect(x + hw + 8f, y, hw, 32f), "Scan Loan Offers", blue))
+                LoanManager.ScanOpenLoanOffers();
+            y += 38f;
+
+            var green = new Color(0.18f, 0.58f, 0.32f, 1f);
+            if (HitButton(new Rect(x, y, w, 34f), $"APPROVE BEST LOANS NOW ({LoanManager.LastScannedOffers.Count} found)", green))
+                LoanManager.ApproveBestLoansNow();
+            y += 40f;
+
+            int show = Math.Min(LoanManager.LastScannedOffers.Count, 5);
+            for (int i = 0; i < show; i++)
+            {
+                var o = LoanManager.LastScannedOffers[i];
+                GUI.Label(new Rect(x, y, w, 22f), $"#{o.OfferIndex} P:{o.PlayerUid} [{o.Score}pt] {o.PlayingTime} {o.Duration}");
+                y += 22f;
+            }
+
+            float bottomY = _winRect.y + _winRect.height - 64f;
+            GUI.Label(new Rect(x, bottomY, w, 54f), LoanManager.Status);
+        }
+
+        private void DrawSpyTab(float x, float y, float w)
+        {
+            float hw = (w - 8f) * 0.5f;
+
+            GUI.Label(new Rect(x, y, w, 20f), $"OpenCh:{Plugin.OpenChannelMap.Count} | Evt:{Plugin.CapturedEvents} Wr:{Plugin.CapturedWrites} Act:{Plugin.CapturedActions}");
+            y += 24f;
+
+            Color recCol = Plugin.Recording
+                ? new Color(0.85f, 0.22f, 0.22f, 1f)
+                : new Color(0.20f, 0.58f, 0.30f, 1f);
+            string recLabel = Plugin.Recording ? "[STOP] Deep Record ON (F8)" : "[START] Deep Record (F8)";
+            if (HitButton(new Rect(x, y, w, 32f), recLabel, recCol))
+                Plugin.ToggleRecording();
+            y += 38f;
+
+            if (HitButton(new Rect(x, y, hw, 30f), "Dump: IGE Screen"))
+            {
+                Plugin.WriteSpyLine(">>> MARK + DUMP: IGE <<<");
+                Plugin.DumpLiveState("ige");
+            }
+            if (HitButton(new Rect(x + hw + 8f, y, hw, 30f), "Dump: Loan/Offer"))
+            {
+                Plugin.WriteSpyLine(">>> MARK + DUMP: LOAN <<<");
+                Plugin.DumpLiveState("loan");
+            }
+            y += 36f;
+
+            if (HitButton(new Rect(x, y, hw, 30f), "Dump All Ch (F10)"))
+                Plugin.DumpLiveState("all");
+            if (HitButton(new Rect(x + hw + 8f, y, hw, 30f), "Clear Spy Log"))
+                Plugin.ClearSpyLog();
+            y += 40f;
+
+            GUI.Label(new Rect(x, y, w, 64f), Plugin.LastStatus);
+        }
+    }
+}

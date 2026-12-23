@@ -1,2 +1,82 @@
-# FM27Assistant
-Personal FM27 BepInEx 6 (IL2CPP) mod: God-Tier Loyal Core Staff Team, Automated Custom Training Schedules, and Smart Loan Manager (v0.4.2)
+# FM27 Assistant (`v0.4.2`)
+
+专为 **Football Manager 27（Steam PC 版）全托管玩法** 打造的 BepInEx 6 (IL2CPP) 私人辅助 Mod。  
+基于 FM27 官方 `GameInteropSubsystem` / `SI.Bindable.Bindings` 通信协议与官方核武（IGE）通道实现，**无硬编码内存地址偏移**，抗小版本更新能力强。
+
+> **前置条件**：需要已安装并启用 **FM27 官方游戏内编辑器（In-Game Editor）DLC** 与 **BepInEx 6 (Unity IL2CPP x64)**。
+
+---
+
+## 核心功能模块
+
+### 1. 训练日程自动托管（`1.Train`）
+解决「训练托管给助教后自定义 `.fmf` 训练包会被覆盖」的痛点：
+- 保持一线队整体训练由插件托管，按自定义 ID 序列（如 Zergos v5 兼职 `1,2` 或全职 `1,2,3,4,5`）循环排布未来 **8 周（`F6`）** 或 **52 周（一整年）**。
+- 内置 **自动侦测训练包 ID**：手动应用一次自定义训练包即可自动识别其 `UniqueId`，支持 `+ Add Last ID` / `Set = Last ID` / 预设一键切换。
+- **每周自动维护（Auto-Maintain Weekly）**：随游戏日期推进自动续排未来训练，换队跳槽时自动接管新球队训练。
+
+### 2. 绝对忠诚满属性核心职员团（`2.Team`）
+打造一支只忠于你、无论跳槽去哪级联赛都能随叫随到的顶级教练/管理团队：
+- **Smart Learn 自动收录**：开启后，用官方核武「移至我的球队」拉入任意你喜欢的职员，插件会自动记录其 `PersonUID + 岗位 ID` 到 `core_team.txt`（真人职员 UID 跨档/跨更新永久通用）。
+- **一键召唤 + 满属性锁死（`F7` / `SUMMON + MAX & LOCK ALL`）**：
+  - 自动跳过已经在本队的职员（防止误触发解约新闻），并警告同岗位冲突。
+  - 动态遍历官方 IGE 节点树：
+    - **能力全满**：CA/PA `200`，教练/门将/精神/球探/医疗/管理属性全 `20`，**14 项全岗位适应度全 `20`**。
+    - **绝对忠诚与防挖角**：忠诚/职业/抗压/适应/体育道德/情绪控制 `20`，雄心 `1`、争论 `1`，当前/国内/国际声望压低至 `100`（豪门不挖、低级联赛留得住）。
+    - **合同锁定**：周薪 `£0/周`，各项涨薪条款 `0%`，合同到期自动拉满至当前年份 `+10 年`（自动按游戏上限裁剪），禁用退休、禁用合同到期离队、关闭主教练邀请放弃赔偿金。
+    - **永久绑定关系**：自动把你（当前人类主教练）加入其「喜欢的人」列表。
+- **Auto-Guard 自动护卫**：跳槽换队自动拉全队跟走 + 每周巡检防挖角。
+
+### 3. 智能外租管家（`3.Loan`）
+解决全托管下足球总监/外租总监因为纠结工资比例而拒掉优质锻炼报价的问题：
+- **Auto-Zero Loan Terms**：在 TransferRoom 推荐租借（选择租借页签）时，自动把上场/未上场月费清零（`£0`）、上场/未上场工资承担比例清零（`0%`），大幅提高低级别和同级球队报价率。
+- **智能评分与一键审批（忽略工资与费用）**：扫描当前活跃租借报价，严格按 **承诺出场时间（重要/常规首发 > 轮换 > 替补 > 边缘）+ 租期长度 + 杯赛资格 + 可召回条款** 评分，一键接受最优的 1–2 份报价并拒绝差报价，支持 `Auto-Approve` 自动审批。
+
+### 4. 协议抓包与调试工具（`4.Dev`）
+用于版本更新后的快速自检与适配：
+- **Deep Record (`F8`)**：录制真实 `SendEvent` / `UpdateChannelData` / `TryGetActionHandler` 流量到 `dist/spy_log_v4.txt`。
+- **Live State Dump (`F10`)**：实时导出当前打开的 Bindings 通道与值快照。
+
+---
+
+## 快捷键一览
+
+| 快捷键 | 功能 |
+| :--- | :--- |
+| `F6` | 立即排布未来 8 周自定义训练计划 |
+| `F7` | 一键召唤并满属性锁定全部核心职员 |
+| `F8` | 开始 / 停止协议录制 |
+| `F9` | 显示 / 隐藏插件悬浮窗（标题栏支持鼠标拖拽） |
+| `F10` | 导出当前所有活跃通道快照 |
+
+---
+
+## 安装与重新编译（换机 / 重装游戏恢复指南）
+
+1. **安装 BepInEx 6 (IL2CPP)**：
+   - 将 `BepInEx-Unity.IL2CPP-win-x64-6.0.0-be.794`（或更高版本）解压至 FM27 游戏根目录（与 `fm.exe` 同级）。
+   - 通过 Steam 启动一次 FM27 并退回桌面，确认 `BepInEx\interop\` 目录已生成约 170+ 个 interop DLL。
+2. **编译并自动部署插件**：
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File .\build.ps1
+   ```
+   （如游戏不在默认路径 `D:\steam\steamapps\common\Football Manager 27`，传入 `-GameDir "你的路径"`。）
+3. **导入 Zergos v5 训练包**：
+   - 将 `.fmf` 训练包放入 `我的文档\Sports Interactive\Football Manager 27\schedules\`，在游戏内「训练 → 日程 → 载入」导入后，用 `1.Train` 页签设定轮换 ID 即可。
+
+---
+
+## 文件结构
+
+| 文件 | 说明 |
+| :--- | :--- |
+| `Plugin.cs` | BepInEx 入口、Harmony 协议监听与会话上下文嗅探 |
+| `FMProtocol.cs` | FM27 FourCC / PropertyID 常量与强类型消息构造器 |
+| `BindChannelClient.cs` | 主线程安全异步 Bindings 读写、Pin 常驻通道与延迟调度器 |
+| `TrainingManager.cs` | 模块 B：自定义训练日程轮换与每周/换队自动维护 |
+| `CoreTeamManager.cs` | 模块 A：核心职员花名册、Smart Learn、防重复召唤与 Auto-Guard |
+| `StaffEditorService.cs` | 模块 A：官方 IGE 节点树动态遍历、属性/合同/关系一键改造 |
+| `LoanManager.cs` | 模块 C：租借条款自动清零、报价智能评分与自动审批 |
+| `OverlayUI.cs` | 纯 IMGUI + Win32 鼠标桥接悬浮面板（兼容 Unity 6 InputSystem） |
+| `build.ps1` | Roslyn `csc.exe` 一键编译与热替换部署脚本 |
+| `core_team.txt` | 个人核心职员名单备份（格式：`PersonUID|JobID|JobName|Note`） |

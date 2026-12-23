@@ -1,0 +1,8 @@
+dist/
+*.dll
+*.old
+*.pdb
+*.log
+training_config.txt
+core_team_config.txt
+loan_config.txt

@@ -1,0 +1,2 @@
+﻿# FM27Assistant Core Staff Roster: PersonUID | JobID(Pcjo) | JobName | Note
+16780483|20|助理教练|UID:16780483
