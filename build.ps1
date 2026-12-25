@@ -46,15 +46,22 @@ $refFiles = @()
 # Core .NET BCL from BepInEx's bundled runtime
 $bclNames = @(
     "System.Private.CoreLib.dll",
+    "mscorlib.dll",
+    "System.Core.dll",
     "System.Runtime.dll",
+    "System.Runtime.Extensions.dll",
     "System.Runtime.InteropServices.dll",
     "System.Collections.dll",
     "System.Collections.Concurrent.dll",
     "System.Linq.dll",
     "System.Console.dll",
+    "System.Text.Encoding.dll",
+    "System.Text.Encodings.Web.dll",
     "System.Text.Json.dll",
     "System.Text.RegularExpressions.dll",
     "System.IO.FileSystem.dll",
+    "System.Threading.dll",
+    "System.Threading.Tasks.dll",
     "netstandard.dll"
 )
 foreach ($name in $bclNames) {
@@ -107,6 +114,7 @@ $refArgs = $refFiles | ForEach-Object { "/r:$_" }
 
 $argsList = @(
     "/nologo",
+    "/noconfig",
     "/target:library",
     "/optimize+",
     "/langversion:latest",
