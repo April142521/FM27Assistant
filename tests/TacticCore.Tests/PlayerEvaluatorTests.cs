@@ -239,5 +239,26 @@ namespace FM27Assistant.TacticCore.Tests
             Assert.Equal(11, attrs.Acceleration);
             Assert.Equal(20, attrs.NaturalFitness);
         }
+
+        [Fact]
+        public void ApplyStatusFlag_LoanListedFlag7_DoesNotMarkTransferListed()
+        {
+            var loanListed = new SquadPlayer { PersonUid = 16788168, Name = "Margetson" };
+            PlayerEvaluator.ApplyStatusFlag(loanListed, flag: 7, ineligReason: 0, shortStr: "租借", fullStr: "挂牌租借");
+            Assert.False(loanListed.IsTransferListed, "Loan-listed player (StatusFlag=7) must NOT be excluded as transfer-listed");
+            Assert.False(loanListed.IsLoanedOut);
+
+            var loanListedEn = new SquadPlayer { PersonUid = 2, Name = "LoanListedEn" };
+            PlayerEvaluator.ApplyStatusFlag(loanListedEn, flag: 7, ineligReason: 0, shortStr: "Loa", fullStr: "Listed for Loan");
+            Assert.False(loanListedEn.IsTransferListed);
+
+            var transferListed = new SquadPlayer { PersonUid = 3, Name = "TransferListed" };
+            PlayerEvaluator.ApplyStatusFlag(transferListed, flag: 5, ineligReason: 0, shortStr: "挂牌", fullStr: "挂牌出售");
+            Assert.True(transferListed.IsTransferListed);
+
+            var transferListedText = new SquadPlayer { PersonUid = 4, Name = "TransferListedText" };
+            PlayerEvaluator.ApplyStatusFlag(transferListedText, flag: -1, ineligReason: 0, shortStr: "Lst", fullStr: "Transfer Listed");
+            Assert.True(transferListedText.IsTransferListed);
+        }
     }
 }

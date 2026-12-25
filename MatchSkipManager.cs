@@ -240,19 +240,19 @@ namespace FM27Assistant
                 bool useEvolvedProtection =
                     TacticManager.PreserveEvolvedXiOnSkip &&
                     saved != null &&
+                    saved.TeamUid > 0 &&
                     saved.TeamUid == Plugin.CurrentTeamUid &&
                     saved.Slots != null &&
                     saved.Slots.Length >= 11 &&
-                    !SquadReader.IsBusy;
+                    !SquadReader.IsBusy &&
+                    !TacticWriter.IsBusy;
 
                 if (useEvolvedProtection)
                 {
                     Status = $"({source}) Checking fitness to protect Evolved XI...";
                     bool finished = false;
-                    Action runFallbackQuickPick = () =>
+                    Action executeRawQuickPick = () =>
                     {
-                        if (finished) return;
-                        finished = true;
                         try
                         {
                             Plugin.LiveInterop.SendEvent((uint)InteropEventIDs.EventFmxQuickPick, resolvedTactic, FMProtocol.DynBool(true));
@@ -261,11 +261,21 @@ namespace FM27Assistant
                         }
                         catch { dispatchInstantResult(); }
                     };
+                    Action runFallbackQuickPick = () =>
+                    {
+                        if (finished) return;
+                        finished = true;
+                        executeRawQuickPick();
+                    };
+
+                    var cachedSnap = (TacticManager.LastSnapshot != null && TacticManager.LastSnapshot.FirstTeamUid == Plugin.CurrentTeamUid)
+                        ? TacticManager.LastSnapshot
+                        : null;
 
                     // Safety timeout so Spacebar skip NEVER hangs even if a binding read stalls
-                    BindChannelClient.Delay(3.5f, runFallbackQuickPick);
+                    BindChannelClient.Delay(cachedSnap != null ? 5.5f : 9.0f, runFallbackQuickPick);
 
-                    SquadReader.CaptureMatchdayAvailability(TacticManager.LastSnapshot, TacticManager.IncludeYouthAndReserves, (liveSnap, err) =>
+                    SquadReader.CaptureMatchdayAvailability(cachedSnap, TacticManager.IncludeYouthAndReserves, (liveSnap, err) =>
                     {
                         if (finished) return;
                         if (liveSnap == null || !string.IsNullOrEmpty(err))
@@ -290,9 +300,15 @@ namespace FM27Assistant
 
                         TacticWriter.ApplyMatchdayLineupOnly(resolvedTactic, res.StarterUids, (ok, msg) =>
                         {
+                            if (!ok)
+                            {
+                                Plugin.Logger?.LogWarning($"[MatchSkip] ApplyMatchdayLineupOnly failed ({msg}), falling back to QuickPick.");
+                                executeRawQuickPick();
+                                return;
+                            }
                             BindChannelClient.Delay(0.25f, dispatchInstantResult);
                         });
-                    });
+                    }, isCancelled: () => finished);
                 }
                 else
                 {

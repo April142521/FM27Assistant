@@ -81,6 +81,18 @@ namespace FM27Assistant
             if (ActiveSavedState != null)
             {
                 Plugin.Logger?.LogInfo($"[TacticManager] Loaded persisted evolved plan: Team={ActiveSavedState.TeamUid}, IP={ActiveSavedState.IpFormation}, OOP={ActiveSavedState.OopFormation}");
+                // Preload cached squad snapshot from disk so Match 1 after restart avoids cold 16-prop read timeouts
+                try
+                {
+                    string snapPath = Path.Combine(Plugin.LogDir, "squad_snapshot.json");
+                    var cachedSnap = EvolvedTacticStore.LoadSnapshot(snapPath);
+                    if (cachedSnap != null && cachedSnap.FirstTeamUid == ActiveSavedState.TeamUid && cachedSnap.Players != null && cachedSnap.Players.Count >= 11)
+                    {
+                        LastSnapshot = cachedSnap;
+                        Plugin.Logger?.LogInfo($"[TacticManager] Preloaded cached squad snapshot ({cachedSnap.Players.Count} players) for Team={cachedSnap.FirstTeamUid}");
+                    }
+                }
+                catch { }
             }
         }
 
@@ -136,6 +148,15 @@ namespace FM27Assistant
 
         public static void Tick(float now)
         {
+            // Invalidate cached squad & evolution preview automatically if the manager switched clubs
+            if (!IsBusy && Plugin.CurrentTeamUid > 0 && LastSnapshot != null && LastSnapshot.FirstTeamUid != Plugin.CurrentTeamUid)
+            {
+                LastSnapshot = null;
+                LastResult = null;
+                SelectedCandidateIndex = 0;
+                Status = "Club changed - click EVOLVE BEST TACTICS to scan your new squad.";
+            }
+
             if (_evolveTask == null || !_evolveTask.IsCompleted) return;
 
             var task = _evolveTask;
@@ -187,6 +208,11 @@ namespace FM27Assistant
             if (cand == null)
             {
                 Status = "Run EVOLVE BEST TACTICS first.";
+                return;
+            }
+            if (LastSnapshot == null || LastSnapshot.FirstTeamUid != Plugin.CurrentTeamUid)
+            {
+                Status = "Club changed - click EVOLVE BEST TACTICS for your current team first.";
                 return;
             }
 

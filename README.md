@@ -105,7 +105,7 @@
 | `TacticWriter.cs` | 模块 E：双阶段阵型/角色/心态/16 项指令写入 + `EventFmxSwapPlayers` 精准首发落位 |
 | `TacticManager.cs` | 模块 E：异步演化调度、配置/状态持久化与战术报告导出 |
 | `TacticCore/` | 纯托管 C# 战术演化核心（零 Unity 依赖：60 阵型目录、89 角色权重、匈牙利算法、模因进化器、赛前首发解析与报告生成） |
-| `tests/TacticCore.Tests/` | `.NET 8` + xUnit 离线单元测试与性能基准套件（36 项用例） |
+| `tests/TacticCore.Tests/` | `.NET 8` + xUnit 离线单元测试与性能基准套件（40 项用例） |
 | `OverlayUI.cs` | 纯 IMGUI + Win32 鼠标桥接 6 页签悬浮面板（兼容 Unity 6 InputSystem） |
 | `build.ps1` | Roslyn `csc.exe` 一键编译与热替换部署脚本 |
 | `core_team.txt` | 核心职员名单示例/备份（格式：`PersonUID|JobID|JobName|Note`） |

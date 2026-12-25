@@ -21,7 +21,8 @@ namespace FM27Assistant.TacticCore
         public FmFormation Id { get; }
         public string CodeName { get; }
         public string DisplayName { get; }
-        public FmPositionId[] Slots { get; } // Canonical 0..10 (Slots[0] == GK)
+        public FmPositionId[] Slots { get; } // Canonical 0..10 (Slots[0] == GK), FM27 native right-to-left row order
+        public string ShapeSignature { get; }
         public bool IsAsymmetric { get; }
         public bool PassesOopDefensiveFloor { get; }
 
@@ -31,6 +32,7 @@ namespace FM27Assistant.TacticCore
             CodeName = id.ToString();
             DisplayName = displayName;
             Slots = slots;
+            ShapeSignature = string.Join(",", slots.OrderBy(p => (int)p).Select(p => ((int)p).ToString()));
             IsAsymmetric = ComputeIsAsymmetric(slots);
             PassesOopDefensiveFloor = ComputeOopDefensiveFloor(slots);
         }
@@ -244,73 +246,74 @@ namespace FM27Assistant.TacticCore
 
             return new List<FormationDef>
             {
+                // FM27 native canonical right-to-left row order (verified from live TacticalPositionsCombined):
                 // Back-5 / WingBack systems
-                F(FmFormation.Formation532WB, "5-3-2 WB",             WBL, DCL, DC, DCR, WBR, MCL, MC, MCR, STL, STR),
-                F(FmFormation.Formation541DiamondWB, "5-4-1 Diamond WB", WBL, DCL, DC, DCR, WBR, DMC, MCL, MCR, AMC, ST),
-                F(FmFormation.Formation5122DMWB, "5-1-2-2 DM WB",     WBL, DCL, DC, DCR, WBR, DMC, MCL, MCR, STL, STR),
-                F(FmFormation.Formation541, "5-4-1",                  DL,  DCL, DC, DCR, DR,  ML,  MCL, MCR, MR,  ST),
-                F(FmFormation.Formation5212WB, "5-2-1-2 WB",          WBL, DCL, DC, DCR, WBR, MCL, MCR, AMC, STL, STR),
-                F(FmFormation.Formation5122DMNarrow, "5-1-2-2 DM Narrow", DL, DCL, DC, DCR, DR, DMC, MCL, MCR, STL, STR),
-                F(FmFormation.Formation523Narrow, "5-2-3 Narrow",     DL,  DCL, DC, DCR, DR,  MCL, MCR, STL, ST,  STR),
-                F(FmFormation.Formation5131DMWB, "5-1-3-1 DM WB",     WBL, DCL, DC, DCR, WBR, DMC, MCL, MC,  MCR, ST),
-                F(FmFormation.Formation541DM, "5-4-1 DM",             DL,  DCL, DC, DCR, DR,  ML,  DML, DMR, MR,  ST),
-                F(FmFormation.Formation5410DM, "5-4-1-0 DM",          DL,  DCL, DC, DCR, DR,  ML,  DML, DMR, MR,  AMC),
-                F(FmFormation.Formation5221WB, "5-2-2-1 WB",          WBL, DCL, DC, DCR, WBR, MCL, MCR, AMCL, AMCR, ST),
-                F(FmFormation.Formation523WBWide, "5-2-3 WB Wide",    WBL, DCL, DC, DCR, WBR, MCL, MCR, AML, ST,  AMR),
-                F(FmFormation.Formation5212DMWB, "5-2-1-2 DM WB",     WBL, DCL, DC, DCR, WBR, DML, DMR, AMC, STL, STR),
+                F(FmFormation.Formation532WB, "5-3-2 WB",             WBR, DCR, DC, DCL, WBL, MCR, MC, MCL, STR, STL),
+                F(FmFormation.Formation541DiamondWB, "5-4-1 Diamond WB", WBR, DCR, DC, DCL, WBL, DMC, MCR, MCL, AMC, ST),
+                F(FmFormation.Formation5122DMWB, "5-1-2-2 DM WB",     WBR, DCR, DC, DCL, WBL, DMC, MCR, MCL, STR, STL),
+                F(FmFormation.Formation541, "5-4-1",                  DR,  DCR, DC, DCL, DL,  MR,  MCR, MCL, ML,  ST),
+                F(FmFormation.Formation5212WB, "5-2-1-2 WB",          WBR, DCR, DC, DCL, WBL, MCR, MCL, AMC, STR, STL),
+                F(FmFormation.Formation5122DMNarrow, "5-1-2-2 DM Narrow", DR, DCR, DC, DCL, DL, DMC, MCR, MCL, STR, STL),
+                F(FmFormation.Formation523Narrow, "5-2-3 Narrow",     DR,  DCR, DC, DCL, DL,  MCR, MCL, STR, ST,  STL),
+                F(FmFormation.Formation5131DMWB, "5-1-3-1 DM WB",     WBR, DCR, DC, DCL, WBL, DMC, MCR, MC,  MCL, ST),
+                F(FmFormation.Formation541DM, "5-4-1 DM",             DR,  DCR, DC, DCL, DL,  MR,  DMR, DML, ML,  ST),
+                F(FmFormation.Formation5410DM, "5-4-1-0 DM",          DR,  DCR, DC, DCL, DL,  MR,  DMR, DML, ML,  AMC),
+                F(FmFormation.Formation5221WB, "5-2-2-1 WB",          WBR, DCR, DC, DCL, WBL, MCR, MCL, AMCR, AMCL, ST),
+                F(FmFormation.Formation523WBWide, "5-2-3 WB Wide",    WBR, DCR, DC, DCL, WBL, MCR, MCL, AMR, ST,  AML),
+                F(FmFormation.Formation5212DMWB, "5-2-1-2 DM WB",     WBR, DCR, DC, DCL, WBL, DMR, DML, AMC, STR, STL),
 
                 // Back-3 systems
-                F(FmFormation.Formation352, "3-5-2",                  ML,  DCL, DC, DCR, MR,  MCL, MC,  MCR, STL, STR),
-                F(FmFormation.Formation343, "3-4-3",                  ML,  DCL, DC, DCR, MR,  MCL, MCR, STL, ST,  STR),
-                F(FmFormation.Formation3412, "3-4-1-2",               ML,  DCL, DC, DCR, MR,  MCL, MCR, AMC, STL, STR),
-                F(FmFormation.Formation3421, "3-4-2-1",               ML,  DCL, DC, DCR, MR,  MCL, MCR, AMCL, AMCR, ST),
-                F(FmFormation.Formation31312DM, "3-1-3-1-2 DM",       ML,  DCL, DC, DCR, MR,  DMC, MC,  AMC, STL, STR),
-                F(FmFormation.Formation3421DM, "3-4-2-1 DM",          WBL, DCL, DC, DCR, WBR, DML, DMR, AMCL, AMCR, ST),
-                F(FmFormation.Formation3232DM, "3-2-3-2 DM",          ML,  DCL, DC, DCR, MR,  DML, DMR, MC,  STL, STR),
-                F(FmFormation.Formation343DMWide, "3-4-3 DM Wide",    WBL, DCL, DC, DCR, WBR, DML, DMR, AML, ST,  AMR),
-                F(FmFormation.Formation325, "3-2-5",                  AML, DCL, DC, DCR, AMR, DML, DMR, AMCL, ST,  AMCR),
-                F(FmFormation.Formation334, "3-3-4",                  AML, DCL, DC, DCR, AMR, DML, DMC, DMR, STL, STR),
-                F(FmFormation.Formation3142DM, "3-1-4-2 DM",          ML,  DCL, DC, DCR, MR,  DMC, MCL, MCR, STL, STR),
-                F(FmFormation.Formation343DMNarrow, "3-4-3 DM Narrow",WBL, DCL, DC, DCR, WBR, DML, DMR, STL, ST,  STR),
-                F(FmFormation.Formation3241, "3-2-4-1",               ML,  DCL, DC, DCR, MR,  DML, DMR, AMCL, AMCR, ST),
+                F(FmFormation.Formation352, "3-5-2",                  MR,  DCR, DC, DCL, ML,  MCR, MC,  MCL, STR, STL),
+                F(FmFormation.Formation343, "3-4-3",                  MR,  DCR, DC, DCL, ML,  MCR, MCL, STR, ST,  STL),
+                F(FmFormation.Formation3412, "3-4-1-2",               MR,  DCR, DC, DCL, ML,  MCR, MCL, AMC, STR, STL),
+                F(FmFormation.Formation3421, "3-4-2-1",               MR,  DCR, DC, DCL, ML,  MCR, MCL, AMCR, AMCL, ST),
+                F(FmFormation.Formation31312DM, "3-1-3-1-2 DM",       MR,  DCR, DC, DCL, ML,  DMC, MC,  AMC, STR, STL),
+                F(FmFormation.Formation3421DM, "3-4-2-1 DM",          WBR, DCR, DC, DCL, WBL, DMR, DML, AMCR, AMCL, ST),
+                F(FmFormation.Formation3232DM, "3-2-3-2 DM",          MR,  DCR, DC, DCL, ML,  DMR, DML, MC,  STR, STL),
+                F(FmFormation.Formation343DMWide, "3-4-3 DM Wide",    WBR, DCR, DC, DCL, WBL, DMR, DML, AMR, ST,  AML),
+                F(FmFormation.Formation325, "3-2-5",                  AMR, DCR, DC, DCL, AML, DMR, DML, AMCR, ST,  AMCL),
+                F(FmFormation.Formation334, "3-3-4",                  AMR, DCR, DC, DCL, AML, DMR, DMC, DML, STR, STL),
+                F(FmFormation.Formation3142DM, "3-1-4-2 DM",          MR,  DCR, DC, DCL, ML,  DMC, MCR, MCL, STR, STL),
+                F(FmFormation.Formation343DMNarrow, "3-4-3 DM Narrow",WBR, DCR, DC, DCL, WBL, DMR, DML, STR, ST,  STL),
+                F(FmFormation.Formation3241, "3-2-4-1",               MR,  DCR, DC, DCL, ML,  DMR, DML, AMCR, AMCL, ST),
 
-                // Back-4 systems (consistent canonical slot order: DL, DCL, DCR, DR, then midfield/wing/attack)
-                F(FmFormation.Formation442, "4-4-2",                  DL,  DCL, DCR, DR,  MCL, MCR, ML,  MR,  STL, STR),
-                F(FmFormation.Formation433DMWide, "4-3-3 DM Wide",    DL,  DCL, DCR, DR,  DMC, MCL, MCR, AML, ST,  AMR),
-                F(FmFormation.Formation424Wide, "4-2-4 Wide",         DL,  DCL, DCR, DR,  MCL, MCR, AML, AMR, STL, STR),
-                F(FmFormation.Formation442DiamondNarrow, "4-4-2 Diamond Narrow", DL, DCL, DCR, DR, DMC, MCL, MCR, AMC, STL, STR),
-                F(FmFormation.Formation451, "4-5-1",                  DL,  DCL, DCR, DR,  MCL, MC,  MCR, ML,  ST,  MR),
-                F(FmFormation.Formation4321Narrow, "4-3-2-1 Narrow",  DL,  DCL, DCR, DR,  MCL, MC,  MCR, AMCL, ST, AMCR),
-                F(FmFormation.Formation4312Narrow, "4-3-1-2 Narrow",  DL,  DCL, DCR, DR,  MCL, MC,  MCR, AMC, STL, STR),
-                F(FmFormation.Formation4411, "4-4-1-1",               DL,  DCL, DCR, DR,  MCL, MCR, ML,  MR,  AMC, ST),
-                F(FmFormation.Formation4231Narrow, "4-2-3-1 Narrow",  DL,  DCL, DCR, DR,  MCL, MCR, AMCL, AMC, AMCR, ST),
-                F(FmFormation.Formation41311DMNarrow, "4-1-3-1-1 DM", DL,  DCL, DCR, DR,  DMC, MCL, MC,  MCR, AMC, ST),
-                F(FmFormation.Formation4132DMNarrow, "4-1-3-2 DM Narrow", DL, DCL, DCR, DR, DMC, MCL, MC, MCR, STL, STR),
-                F(FmFormation.Formation4231Wide, "4-2-3-1 Wide",      DL,  DCL, DCR, DR,  MCL, MCR, AML, AMR, AMC, ST),
-                F(FmFormation.Formation4222DM, "4-2-2-2 DM",          DL,  DCL, DCR, DR,  DML, DMR, ML,  MR,  STL, STR),
-                F(FmFormation.Formation4332DMWide, "4-3-3 2DM Wide",  DL,  DCL, DCR, DR,  DML, DMR, MC,  AML, ST,  AMR),
-                F(FmFormation.Formation4222DMNarrow, "4-2-2-2 DM Narrow", DL, DCL, DCR, DR, DML, DMR, AMCL, AMCR, STL, STR),
-                F(FmFormation.Formation433DMNarrow, "4-3-3 DM Narrow",DL,  DCL, DCR, DR,  DMC, MCL, MCR, STL, ST,  STR),
-                F(FmFormation.Formation4321DMNarrow, "4-3-2-1 DM Narrow", DL, DCL, DCR, DR, DML, DMC, DMR, AMCL, ST, AMCR),
-                F(FmFormation.Formation424DMWide, "4-2-4 DM Wide",    DL,  DCL, DCR, DR,  DML, DMR, AML, AMR, STL, STR),
-                F(FmFormation.Formation4231DMWide, "4-2-3-1 DM Wide", DL,  DCL, DCR, DR,  DML, DMR, AML, AMR, AMC, ST),
-                F(FmFormation.Formation4141DM, "4-1-4-1 DM",          DL,  DCL, DCR, DR,  DMC, MCL, MCR, ML,  ST,  MR),
-                F(FmFormation.Formation44112DM, "4-4-1-1 2DM",        DL,  DCL, DCR, DR,  DML, DMR, ML,  MR,  AMC, ST),
-                F(FmFormation.Formation433Narrow, "4-3-3 Narrow",     DL,  DCL, DCR, DR,  MCL, MC,  MCR, STL, ST,  STR),
-                F(FmFormation.Formation424, "4-2-4",                  DL,  DCL, DCR, DR,  MCL, MCR, ML,  MR,  STL, STR),
-                F(FmFormation.Formation4123Narrow, "4-1-2-3 Narrow",  DL,  DCL, DCR, DR,  DMC, MCL, MCR, AMCL, ST, AMCR),
-                F(FmFormation.Formation4231DMNarrow, "4-2-3-1 DM Narrow", DL, DCL, DCR, DR, DML, DMR, AMCL, AMC, AMCR, ST),
-                F(FmFormation.Formation4141DMAsymmetricAMR, "4-1-4-1 DM Asym AMR", DL, DCL, DCR, DR, DMC, MCL, MCR, ML, ST, AMR),
-                F(FmFormation.Formation4240DMWide, "4-2-4-0 DM Wide", DL,  DCL, DCR, DR,  DML, DMR, AML, AMR, AMCL, AMCR),
-                F(FmFormation.Formation4132DM, "4-1-3-2 DM",          DL,  DCL, DCR, DR,  DMC, MC,  ML,  MR,  STL, STR),
-                F(FmFormation.Formation4141DMAsymmetricAML, "4-1-4-1 DM Asym AML", DL, DCL, DCR, DR, DMC, MCL, MCR, AML, ST, MR),
-                F(FmFormation.Formation4231DM, "4-2-3-1 DM",          DL,  DCL, DCR, DR,  DML, DMR, ML,  MR,  AMC, ST),
-                F(FmFormation.Formation42310DM, "4-2-3-1-0 DM",       DL,  DCL, DCR, DR,  DML, DMR, ML,  MR,  MC,  AMC),
-                F(FmFormation.Formation4222AMNarrow, "4-2-2-2 AM Narrow", DL, DCL, DCR, DR, MCL, MCR, AMCL, AMCR, STL, STR),
+                // Back-4 systems (FM27 native right-to-left order: DR, DCR, DCL, DL, then pivots/wings/attack right-to-left)
+                F(FmFormation.Formation442, "4-4-2",                  DR,  DCR, DCL, DL,  MCR, MCL, MR,  ML,  STR, STL),
+                F(FmFormation.Formation433DMWide, "4-3-3 DM Wide",    DR,  DCR, DCL, DL,  DMC, MCR, MCL, AMR, ST,  AML),
+                F(FmFormation.Formation424Wide, "4-2-4 Wide",         DR,  DCR, DCL, DL,  MCR, MCL, AMR, AML, STR, STL),
+                F(FmFormation.Formation442DiamondNarrow, "4-4-2 Diamond Narrow", DR, DCR, DCL, DL, DMC, MCR, MCL, AMC, STR, STL),
+                F(FmFormation.Formation451, "4-5-1",                  DR,  DCR, DCL, DL,  MCR, MC,  MCL, MR,  ST,  ML),
+                F(FmFormation.Formation4321Narrow, "4-3-2-1 Narrow",  DR,  DCR, DCL, DL,  MCR, MC,  MCL, AMCR, ST, AMCL),
+                F(FmFormation.Formation4312Narrow, "4-3-1-2 Narrow",  DR,  DCR, DCL, DL,  MCR, MC,  MCL, AMC, STR, STL),
+                F(FmFormation.Formation4411, "4-4-1-1",               DR,  DCR, DCL, DL,  MCR, MCL, MR,  ML,  AMC, ST),
+                F(FmFormation.Formation4231Narrow, "4-2-3-1 Narrow",  DR,  DCR, DCL, DL,  MCR, MCL, AMCR, AMC, AMCL, ST),
+                F(FmFormation.Formation41311DMNarrow, "4-1-3-1-1 DM", DR,  DCR, DCL, DL,  DMC, MCR, MC,  MCL, AMC, ST),
+                F(FmFormation.Formation4132DMNarrow, "4-1-3-2 DM Narrow", DR, DCR, DCL, DL, DMC, MCR, MC, MCL, STR, STL),
+                F(FmFormation.Formation4231Wide, "4-2-3-1 Wide",      DR,  DCR, DCL, DL,  MCR, MCL, AMR, AML, AMC, ST),
+                F(FmFormation.Formation4222DM, "4-2-2-2 DM",          DR,  DCR, DCL, DL,  DMR, DML, MR,  ML,  STR, STL),
+                F(FmFormation.Formation4332DMWide, "4-3-3 2DM Wide",  DR,  DCR, DCL, DL,  DMR, DML, MC,  AMR, ST,  AML),
+                F(FmFormation.Formation4222DMNarrow, "4-2-2-2 DM Narrow", DR, DCR, DCL, DL, DMR, DML, AMCR, AMCL, STR, STL),
+                F(FmFormation.Formation433DMNarrow, "4-3-3 DM Narrow",DR,  DCR, DCL, DL,  DMC, MCR, MCL, STR, ST,  STL),
+                F(FmFormation.Formation4321DMNarrow, "4-3-2-1 DM Narrow", DR, DCR, DCL, DL, DMR, DMC, DML, AMCR, ST, AMCL),
+                F(FmFormation.Formation424DMWide, "4-2-4 DM Wide",    DR,  DCR, DCL, DL,  DMR, DML, AMR, AML, STR, STL),
+                F(FmFormation.Formation4231DMWide, "4-2-3-1 DM Wide", DR,  DCR, DCL, DL,  DMR, DML, AMR, AML, AMC, ST),
+                F(FmFormation.Formation4141DM, "4-1-4-1 DM",          DR,  DCR, DCL, DL,  DMC, MCR, MCL, MR,  ST,  ML),
+                F(FmFormation.Formation44112DM, "4-4-1-1 2DM",        DR,  DCR, DCL, DL,  DMR, DML, MR,  ML,  AMC, ST),
+                F(FmFormation.Formation433Narrow, "4-3-3 Narrow",     DR,  DCR, DCL, DL,  MCR, MC,  MCL, STR, ST,  STL),
+                F(FmFormation.Formation424, "4-2-4",                  DR,  DCR, DCL, DL,  MCR, MCL, AMR, AML, STR, STL),
+                F(FmFormation.Formation4123Narrow, "4-1-2-3 Narrow",  DR,  DCR, DCL, DL,  DMC, MCR, MCL, AMCR, ST, AMCL),
+                F(FmFormation.Formation4231DMNarrow, "4-2-3-1 DM Narrow", DR, DCR, DCL, DL, DMR, DML, AMCR, AMC, AMCL, ST),
+                F(FmFormation.Formation4141DMAsymmetricAMR, "4-1-4-1 DM Asym AMR", DR, DCR, DCL, DL, DMC, MCR, MCL, AMR, ST, ML),
+                F(FmFormation.Formation4240DMWide, "4-2-4-0 DM Wide", DR,  DCR, DCL, DL,  DMR, DML, AMR, AML, AMCR, AMCL),
+                F(FmFormation.Formation4132DM, "4-1-3-2 DM",          DR,  DCR, DCL, DL,  DMC, MC,  MR,  ML,  STR, STL),
+                F(FmFormation.Formation4141DMAsymmetricAML, "4-1-4-1 DM Asym AML", DR, DCR, DCL, DL, DMC, MCR, MCL, MR, ST, AML),
+                F(FmFormation.Formation4231DM, "4-2-3-1 DM",          DR,  DCR, DCL, DL,  DMR, DML, MR,  ML,  AMC, ST),
+                F(FmFormation.Formation42310DM, "4-2-3-1-0 DM",       DR,  DCR, DCL, DL,  DMR, DML, MR,  ML,  MC,  AMC),
+                F(FmFormation.Formation4222AMNarrow, "4-2-2-2 AM Narrow", DR, DCR, DCL, DL, MCR, MCL, AMCR, AMCL, STR, STL),
 
                 // Ultra-attacking IP-only Back-2 shapes (rejected automatically in OOP by defensive floor)
-                F(FmFormation.Formation235, "2-3-5",                  AML, DCL, DCR, AMR, DML, DMC, DMR, AMCL, ST, AMCR),
-                F(FmFormation.Formation244, "2-4-4",                  WBL, DCL, DCR, WBR, DML, DMR, AML, AMR, STL, STR)
+                F(FmFormation.Formation235, "2-3-5",                  AMR, DCR, DCL, AML, DMR, DMC, DML, AMCR, ST, AMCL),
+                F(FmFormation.Formation244, "2-4-4",                  WBR, DCR, DCL, WBL, DMR, DML, AMR, AML, STR, STL)
             };
         }
     }

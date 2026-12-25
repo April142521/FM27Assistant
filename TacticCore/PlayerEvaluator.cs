@@ -404,5 +404,38 @@ namespace FM27Assistant.TacticCore
             if (low.Contains("镇定") || low.Contains("composur")) { a.Composure = clamped; return true; }
             return false;
         }
+
+        /// <summary>
+        /// Parses a single FM27 PlayerStatusFlagsForTeam entry onto SquadPlayer availability flags.
+        /// Explicitly distinguishes Loan-Listed (StatusFlag=7 / "挂牌租借") from Transfer-Listed (StatusFlag=5 / "挂牌出售").
+        /// </summary>
+        public static void ApplyStatusFlag(SquadPlayer p, int flag, int ineligReason, string shortStr, string fullStr)
+        {
+            if (p == null) return;
+            if (ineligReason > 0) p.IsIneligible = true;
+
+            string s = shortStr ?? "";
+            string f = fullStr ?? "";
+            string combined = (s + " " + f).ToLowerInvariant();
+
+            bool isLoanListed = flag == 7 || combined.Contains("挂牌租借") || combined.Contains("listed for loan") || combined.Contains("loan listed");
+            if (!isLoanListed && (flag == 5 || combined.Contains("挂牌出售") || combined.Contains("转会名单") || combined.Contains("transfer listed") || s == "Lst"))
+                p.IsTransferListed = true;
+
+            if (combined.Contains("停赛") || combined.Contains("禁赛") || combined.Contains("suspend") || s == "Sus" || s == "Ban")
+                p.IsSuspended = true;
+
+            if (combined.Contains("租出") || combined.Contains("已外租") || combined.Contains("out on loan"))
+                p.IsLoanedOut = true;
+            else if (!isLoanListed && (combined.Contains("租入") || combined.Contains("租借加盟") || combined.Contains("on loan")))
+                p.IsLoanedIn = true;
+
+            if (combined.Contains("试训") || combined.Contains("trial"))
+                p.IsTrialist = true;
+            if (combined.Contains("即将离队") || combined.Contains("已达成转会") || combined.Contains("leaving"))
+                p.IsLeaving = true;
+            if (combined.Contains("劳工证") || combined.Contains("work permit") || combined.Contains("未注册") || combined.Contains("unregistered"))
+                p.IsIneligible = true;
+        }
     }
 }

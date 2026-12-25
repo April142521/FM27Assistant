@@ -41,6 +41,8 @@ namespace FM27Assistant
         private sealed class PendingOp
         {
             public bool IsWrite;
+            public string TargetPid;
+            public string PropName;
             public Bindings.Key RootKey;
             public Bindings.Key PropKey;
             public ulong PropKeyU64;
@@ -282,6 +284,8 @@ namespace FM27Assistant
             var op = new PendingOp
             {
                 IsWrite = isWrite,
+                TargetPid = FMProtocol.SafePid(target),
+                PropName = propName,
                 RootKey = rootKey,
                 PropKey = propKey,
                 PropKeyU64 = pkU64,
@@ -369,9 +373,11 @@ namespace FM27Assistant
                 {
                     if (!op.WriteSent)
                     {
-                        // Wait until channel is REALLY open AND initial value arrived (or open + 18 frames, or 35 frames fallback)
+                        // Wait until channel is REALLY open AND initial value arrived
+                        // (also allow coalesced UI channels where GotNonNull arrived without a duplicate OpenChannel)
                         bool readyToWrite =
                             (channelOpened && op.GotNonNull && op.FramesElapsed >= 3) ||
+                            (!channelOpened && op.GotNonNull && op.FramesElapsed >= 4) ||
                             (channelOpened && op.FramesElapsed >= 18) ||
                             (op.FramesElapsed >= 35);
 
@@ -386,7 +392,7 @@ namespace FM27Assistant
                                 var flags = (Bindings.SetFlags)((int)Bindings.SetFlags.UpdateHandler | (int)Bindings.SetFlags.ForceUpdateValue);
                                 Plugin.LiveBindings.Set(ref pk, op.WriteValue, flags);
                                 op.WriteSent = true;
-                                op.WriteVia = channelOpened ? "BindingsSet" : "BindingsSet(unopened)";
+                                op.WriteVia = channelOpened ? "BindingsSet" : (op.GotNonNull ? "BindingsSet(coalesced)" : "BindingsSet(unopened)");
                                 op.PostWriteFrames = 0;
                             }
                             catch (Exception ex)
@@ -403,7 +409,8 @@ namespace FM27Assistant
                         op.PostWriteFrames++;
 
                         // Verify that GameInteropSubsystem.UpdateChannelData was ACTUALLY invoked!
-                        // If Bindings.Set did not trigger it by frame 3, dispatch directly to LiveInterop!
+                        // If Bindings.Set did not trigger it by frame 3, dispatch directly to LiveInterop
+                        // (using our key if opened, or a coalesced existing OpenChannelMap key for same target+prop).
                         if (op.PostWriteFrames == 3 && !op.DirectFallbackSent)
                         {
                             if (SeenUpdates.ContainsKey(op.PropKeyU64))
@@ -423,9 +430,29 @@ namespace FM27Assistant
                                     op.WriteVia = "DirectErr:" + ex.Message;
                                 }
                             }
+                            else if (Plugin.LiveInterop != null && TryFindCoalescedChannelKey(op.TargetPid, op.PropName, out var coalescedKey, out ulong coalescedU64))
+                            {
+                                if (SeenUpdates.ContainsKey(coalescedU64))
+                                {
+                                    op.WriteVia = "BindingsSet(coalesced)->Confirmed";
+                                }
+                                else
+                                {
+                                    try
+                                    {
+                                        Plugin.LiveInterop.UpdateChannelData(coalescedKey, op.WriteValue);
+                                        op.DirectFallbackSent = true;
+                                        op.WriteVia = "DirectUpdateChannel(coalesced)";
+                                    }
+                                    catch (Exception ex)
+                                    {
+                                        op.WriteVia = "DirectCoalescedErr:" + ex.Message;
+                                    }
+                                }
+                            }
                             else
                             {
-                                op.WriteVia = channelOpened ? "NoUpdateSeen" : "ChannelNeverOpened";
+                                op.WriteVia = channelOpened ? "NoUpdateSeen" : (op.GotNonNull ? "BindingsSet(coalesced)" : "ChannelNeverOpened");
                             }
                         }
 
@@ -448,6 +475,32 @@ namespace FM27Assistant
                     }
                 }
             }
+        }
+
+        private static bool TryFindCoalescedChannelKey(string targetPid, string propName, out Bindings.Key key, out ulong keyU64)
+        {
+            key = default;
+            keyU64 = 0;
+            if (string.IsNullOrEmpty(targetPid) || string.IsNullOrEmpty(propName)) return false;
+            try
+            {
+                foreach (var kv in Plugin.OpenChannelMap)
+                {
+                    var ci = kv.Value;
+                    if (ci == null) continue;
+                    if (string.Equals(ci.PersistentId, targetPid, StringComparison.Ordinal) &&
+                        !string.IsNullOrEmpty(ci.PropertyStr) &&
+                        (string.Equals(ci.PropertyStr, propName, StringComparison.OrdinalIgnoreCase) ||
+                         ci.PropertyStr.StartsWith(propName + ":", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        key = ci.BindKey;
+                        keyU64 = kv.Key;
+                        return true;
+                    }
+                }
+            }
+            catch { }
+            return false;
         }
 
         private static void CleanupKeys(Bindings.Key rootKey, Bindings.Key propKey, Bindings.ValueChangedCallback cb)

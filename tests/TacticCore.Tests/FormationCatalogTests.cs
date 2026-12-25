@@ -105,5 +105,40 @@ namespace FM27Assistant.TacticCore.Tests
             Assert.True(pairs.Count >= 120, $"Expected >=120 legal dual-phase pairs, got {pairs.Count}");
             Assert.True(sw.ElapsedMilliseconds < 50, $"Expected <50ms, took {sw.ElapsedMilliseconds}ms");
         }
+
+        [Fact]
+        public void Formation4132DMNarrow_And_41311DM_UseFm27RightToLeftNativeSlotOrder()
+        {
+            var fIp = FormationCatalog.Get(FmFormation.Formation4132DMNarrow);
+            var fOop = FormationCatalog.Get(FmFormation.Formation41311DMNarrow);
+
+            // FM27 native right-to-left row order verified from live TacticalPositionsCombined:
+            // 0:GK, 1:DR, 2:DCR, 3:DCL, 4:DL, 5:DMC, 6:MCR, 7:MC, 8:MCL, 9:STR/AMC, 10:STL/ST
+            Assert.Equal(FmPositionId.DR, fIp.Slots[1]);
+            Assert.Equal(FmPositionId.DCR, fIp.Slots[2]);
+            Assert.Equal(FmPositionId.DCL, fIp.Slots[3]);
+            Assert.Equal(FmPositionId.DL, fIp.Slots[4]);
+            Assert.Equal(FmPositionId.MCR, fIp.Slots[6]);
+            Assert.Equal(FmPositionId.MCL, fIp.Slots[8]);
+            Assert.Equal(FmPositionId.STR, fIp.Slots[9]);
+            Assert.Equal(FmPositionId.STL, fIp.Slots[10]);
+
+            Assert.Equal(FmPositionId.AMC, fOop.Slots[9]);
+            Assert.Equal(FmPositionId.ST, fOop.Slots[10]);
+            Assert.True(FormationCatalog.IsCanonicalPairLegal(fIp, fOop));
+        }
+
+        [Fact]
+        public void Formation424_UsesFourAttackersNotWideMidfielders()
+        {
+            var f424 = FormationCatalog.Get(FmFormation.Formation424);
+            var f442 = FormationCatalog.Get(FmFormation.Formation442);
+
+            Assert.Contains(FmPositionId.AMR, f424.Slots);
+            Assert.Contains(FmPositionId.AML, f424.Slots);
+            Assert.Contains(FmPositionId.STR, f424.Slots);
+            Assert.Contains(FmPositionId.STL, f424.Slots);
+            Assert.NotEqual(f442.ShapeSignature, f424.ShapeSignature);
+        }
     }
 }

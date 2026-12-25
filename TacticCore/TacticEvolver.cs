@@ -483,11 +483,15 @@ namespace FM27Assistant.TacticCore
 
             // ============================================================
             // STAGE C: Diverse Top 3 Selection & Diagnostics
+            // Deduplicate by (Ip.ShapeSignature, Oop.ShapeSignature) so enum aliases never repeat an identical shape
             // ============================================================
-            int topK = Math.Min(3, distinctBest.Count);
-            for (int r = 0; r < topK; r++)
+            var chosenShapes = new HashSet<(string, string)>();
+            for (int i = 0; i < distinctBest.Count && result.TopCandidates.Count < 3; i++)
             {
-                result.TopCandidates.Add(MaterializeTactic(r + 1, distinctBest[r], cache, trackedStars));
+                var g = distinctBest[i];
+                var shapeKey = (g.Pair.Ip.ShapeSignature, g.Pair.Oop.ShapeSignature);
+                if (!chosenShapes.Add(shapeKey)) continue;
+                result.TopCandidates.Add(MaterializeTactic(result.TopCandidates.Count + 1, g, cache, trackedStars));
             }
 
             sw.Stop();

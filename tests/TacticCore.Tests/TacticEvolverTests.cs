@@ -180,5 +180,22 @@ namespace FM27Assistant.TacticCore.Tests
             Assert.Equal(FmPositionId.GK, best.Slots[0].IpPos);
             Assert.Equal(11, best.Slots.Select(s => s.PlayerUid).Distinct().Count());
         }
+
+        [Fact]
+        public void Evolve_Top3Candidates_AlwaysHaveDistinctShapeSignatures()
+        {
+            var snap = TestSquadFactory.CreateBalancedClub(baseLevel: 14, count: 28);
+            var res = TacticEvolver.Evolve(snap, new EvolutionOptions { Seed = 515 });
+
+            Assert.Equal(3, res.TopCandidates.Count);
+            var sigs = new HashSet<(string, string)>();
+            foreach (var c in res.TopCandidates)
+            {
+                var ipSig = FormationCatalog.Get(c.IpFormation).ShapeSignature;
+                var oopSig = FormationCatalog.Get(c.OopFormation).ShapeSignature;
+                Assert.True(sigs.Add((ipSig, oopSig)),
+                    $"Duplicate shape signature in Top 3: {c.IpFormation}({ipSig}) / {c.OopFormation}({oopSig})");
+            }
+        }
     }
 }

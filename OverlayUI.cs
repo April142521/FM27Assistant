@@ -559,7 +559,7 @@ namespace FM27Assistant
                     y += 21f;
 
                     string diag1 = sel.BenchedStars.Count > 0
-                        ? $"Benched: #{sel.BenchedStars[0].IntrinsicRank} {sel.BenchedStars[0].Name} ({sel.BenchedStars[0].BestScore:F0})"
+                        ? $"Benched: #{sel.BenchedStars[0].IntrinsicRank} UID {sel.BenchedStars[0].PlayerUid} ({sel.BenchedStars[0].BestScore:F0}) - see report"
                         : "Benched: None (all top stars starting!)";
                     string diag2 = sel.RecruitmentGaps.Count > 0
                         ? $"Gap: {sel.RecruitmentGaps[0].ProfileSummary} ({sel.RecruitmentGaps[0].CurrentWeakestScore:F0})"

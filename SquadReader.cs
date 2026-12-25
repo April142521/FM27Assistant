@@ -119,12 +119,12 @@ namespace FM27Assistant
 
         public static void CaptureClubSquad(bool includeYouthAndReserves, Action<SquadSnapshot, string> onDone)
         {
-            StartCapture(cachedBase: null, matchdayRefreshOnly: false, includeYouthAndReserves: includeYouthAndReserves, onDone: onDone);
+            StartCapture(cachedBase: null, matchdayRefreshOnly: false, includeYouthAndReserves: includeYouthAndReserves, isCancelled: null, onDone: onDone);
         }
 
-        public static void CaptureMatchdayAvailability(SquadSnapshot cachedOrNull, bool includeYouthAndReserves, Action<SquadSnapshot, string> onDone)
+        public static void CaptureMatchdayAvailability(SquadSnapshot cachedOrNull, bool includeYouthAndReserves, Action<SquadSnapshot, string> onDone, Func<bool> isCancelled = null)
         {
-            StartCapture(cachedBase: cachedOrNull, matchdayRefreshOnly: cachedOrNull != null, includeYouthAndReserves: includeYouthAndReserves, onDone: onDone);
+            StartCapture(cachedBase: cachedOrNull, matchdayRefreshOnly: cachedOrNull != null, includeYouthAndReserves: includeYouthAndReserves, isCancelled: isCancelled, onDone: onDone);
         }
 
         private sealed class TeamSlot
@@ -142,7 +142,7 @@ namespace FM27Assistant
             public PersonReference Ref;
         }
 
-        private static void StartCapture(SquadSnapshot cachedBase, bool matchdayRefreshOnly, bool includeYouthAndReserves, Action<SquadSnapshot, string> onDone)
+        private static void StartCapture(SquadSnapshot cachedBase, bool matchdayRefreshOnly, bool includeYouthAndReserves, Func<bool> isCancelled, Action<SquadSnapshot, string> onDone)
         {
             if (IsBusy)
             {
@@ -162,32 +162,33 @@ namespace FM27Assistant
             int firstTeamUid = Plugin.CurrentTeamUid;
             var firstTeamRef = FMProtocol.BuildTeamRef(guid, firstTeamUid);
 
-            // Step 1: Ensure we have CurrentClubUid & Club Name
-            int clubUid = Plugin.CurrentClubUid;
-            if (clubUid > 0)
+            // Step 1: Always read firstTeamRef::Club so switching clubs never leaves a stale CurrentClubUid
+            BindChannelClient.ReadProp(firstTeamRef, "Club", tv =>
             {
-                ReadClubNameAndTeams(guid, clubUid, firstTeamUid, firstTeamRef, cachedBase, matchdayRefreshOnly, includeYouthAndReserves, onDone);
-            }
-            else
-            {
-                BindChannelClient.ReadProp(firstTeamRef, "Club", tv =>
+                if (isCancelled != null && isCancelled()) { IsBusy = false; return; }
+                var clubRef = FMProtocol.TryExtractInteropRef(tv);
+                int resolvedClub = 0;
+                if (clubRef != null && clubRef.TryGetValue(FMProtocol.KeyDref, out int c) && c > 0)
                 {
-                    var clubRef = FMProtocol.TryExtractInteropRef(tv);
-                    int resolvedClub = 0;
-                    if (clubRef != null && clubRef.TryGetValue(FMProtocol.KeyDref, out int c) && c > 0)
-                    {
-                        resolvedClub = c;
-                        Plugin.CurrentClubUid = c;
-                    }
-                    ReadClubNameAndTeams(guid, resolvedClub, firstTeamUid, firstTeamRef, cachedBase, matchdayRefreshOnly, includeYouthAndReserves, onDone);
-                }, 2.0f);
-            }
+                    resolvedClub = c;
+                    Plugin.CurrentClubUid = c;
+                }
+                else if (cachedBase != null && cachedBase.FirstTeamUid == firstTeamUid && cachedBase.ClubUid > 0)
+                {
+                    resolvedClub = cachedBase.ClubUid;
+                }
+                else
+                {
+                    resolvedClub = Plugin.CurrentClubUid;
+                }
+                ReadClubNameAndTeams(guid, resolvedClub, firstTeamUid, firstTeamRef, cachedBase, matchdayRefreshOnly, includeYouthAndReserves, isCancelled, onDone);
+            }, 1.5f);
         }
 
         private static void ReadClubNameAndTeams(
             int guid, int clubUid, int firstTeamUid, TeamReference firstTeamRef,
             SquadSnapshot cachedBase, bool matchdayRefreshOnly, bool includeYouthAndReserves,
-            Action<SquadSnapshot, string> onDone)
+            Func<bool> isCancelled, Action<SquadSnapshot, string> onDone)
         {
             string clubName = "";
             var teams = new List<TeamSlot>
@@ -201,7 +202,8 @@ namespace FM27Assistant
             {
                 pending--;
                 if (pending > 0) return;
-                ReadAllTeamRosters(guid, clubUid, firstTeamUid, clubName, teams, cachedBase, matchdayRefreshOnly, onDone);
+                if (isCancelled != null && isCancelled()) { IsBusy = false; return; }
+                ReadAllTeamRosters(guid, clubUid, firstTeamUid, clubName, teams, cachedBase, matchdayRefreshOnly, isCancelled, onDone);
             };
 
             BindChannelClient.ReadProp(firstTeamRef, "Name", tv =>
@@ -247,7 +249,7 @@ namespace FM27Assistant
 
         private static void ReadAllTeamRosters(
             int guid, int clubUid, int firstTeamUid, string clubName, List<TeamSlot> teams,
-            SquadSnapshot cachedBase, bool matchdayRefreshOnly,
+            SquadSnapshot cachedBase, bool matchdayRefreshOnly, Func<bool> isCancelled,
             Action<SquadSnapshot, string> onDone)
         {
             Status = $"Reading rosters from {teams.Count} club team(s)...";
@@ -288,6 +290,7 @@ namespace FM27Assistant
                     pending--;
                     if (pending == 0)
                     {
+                        if (isCancelled != null && isCancelled()) { IsBusy = false; return; }
                         var entries = byUid.Values.OrderBy(e => e.Tier).ThenBy(e => e.PersonUid).ToList();
                         if (entries.Count == 0)
                         {
@@ -313,7 +316,7 @@ namespace FM27Assistant
                                 if (cp != null && cp.PersonUid > 0) cachedByUid[cp.PersonUid] = cp;
                         }
 
-                        ReadPlayersInBatches(entries, 0, snapshot, cachedByUid, matchdayRefreshOnly, onDone);
+                        ReadPlayersInBatches(entries, 0, snapshot, cachedByUid, matchdayRefreshOnly, isCancelled, onDone);
                     }
                 }, 2.2f);
             }
@@ -325,8 +328,15 @@ namespace FM27Assistant
             SquadSnapshot snapshot,
             Dictionary<int, SquadPlayer> cachedByUid,
             bool matchdayRefreshOnly,
+            Func<bool> isCancelled,
             Action<SquadSnapshot, string> onDone)
         {
+            if (isCancelled != null && isCancelled())
+            {
+                IsBusy = false;
+                Status = "Matchday check cancelled.";
+                return;
+            }
             if (offset >= entries.Count)
             {
                 IsBusy = false;
@@ -369,8 +379,9 @@ namespace FM27Assistant
                     remaining--;
                     if (remaining == 0)
                     {
+                        if (isCancelled != null && isCancelled()) { IsBusy = false; return; }
                         BindChannelClient.Delay(matchdayRefreshOnly ? 0.01f : 0.03f, () =>
-                            ReadPlayersInBatches(entries, end, snapshot, cachedByUid, matchdayRefreshOnly, onDone));
+                            ReadPlayersInBatches(entries, end, snapshot, cachedByUid, matchdayRefreshOnly, isCancelled, onDone));
                     }
                 });
             }
@@ -514,22 +525,7 @@ namespace FM27Assistant
 
                     string shortStr = TryGetRecValue(rec, FMProtocol.PropStatusTitleShort, out var sTv) ? FMProtocol.TryExtractString(sTv) : "";
                     string fullStr = TryGetRecValue(rec, FMProtocol.PropStatusTitleFull, out var lTv) ? FMProtocol.TryExtractString(lTv) : "";
-                    string combined = (shortStr + " " + fullStr).ToLowerInvariant();
-
-                    if (flag == 5 || combined.Contains("挂牌") || combined.Contains("转会名单") || combined.Contains("transfer listed") || shortStr == "Lst")
-                        p.IsTransferListed = true;
-                    if (combined.Contains("停赛") || combined.Contains("禁赛") || combined.Contains("suspend") || shortStr == "Sus" || shortStr == "Ban")
-                        p.IsSuspended = true;
-                    if (combined.Contains("租出") || combined.Contains("已外租") || combined.Contains("out on loan"))
-                        p.IsLoanedOut = true;
-                    else if (combined.Contains("租入") || combined.Contains("租借加盟") || combined.Contains("on loan"))
-                        p.IsLoanedIn = true;
-                    if (combined.Contains("试训") || combined.Contains("trial"))
-                        p.IsTrialist = true;
-                    if (combined.Contains("即将离队") || combined.Contains("已达成转会") || combined.Contains("leaving"))
-                        p.IsLeaving = true;
-                    if (combined.Contains("劳工证") || combined.Contains("work permit") || combined.Contains("未注册") || combined.Contains("unregistered"))
-                        p.IsIneligible = true;
+                    PlayerEvaluator.ApplyStatusFlag(p, flag, inelig, shortStr, fullStr);
                 }
             }
             catch { }

@@ -286,27 +286,42 @@ namespace FM27Assistant
                 playersByUid.TryGetValue(evSlot.PlayerUid, out var assignedPlayer);
 
                 var legalIp = RoleWeightCatalog.GetLegalIpRoles(actualIpPos);
-                FmIpRole safeIpRole = legalIp.Contains(evSlot.IpRole) ? evSlot.IpRole : (legalIp.Count > 0 ? legalIp[0] : FmIpRole.CentralMidfielder);
-                var legalOop = RoleWeightCatalog.GetLegalOopRoles(actualOopPos);
-                FmOopRole safeOopRole = legalOop.Contains(evSlot.OopRole) ? evSlot.OopRole : (legalOop.Count > 0 ? legalOop[0] : FmOopRole.OPCentralMidfielder);
-
-                // Rank fallback roles by player fit (instead of blind legal[0])
-                var ipFallbacks = legalIp
-                    .Where(r => r != safeIpRole)
+                var rankedIp = legalIp
                     .OrderByDescending(r => assignedPlayer != null ? PlayerEvaluator.EvaluateIpRole(assignedPlayer, actualIpPos, r) : 0.0)
                     .ToList();
-                var oopFallbacks = legalOop
-                    .Where(r => r != safeOopRole)
+                FmIpRole safeIpRole = legalIp.Contains(evSlot.IpRole)
+                    ? evSlot.IpRole
+                    : (rankedIp.Count > 0 ? rankedIp[0] : FmIpRole.CentralMidfielder);
+
+                var legalOop = RoleWeightCatalog.GetLegalOopRoles(actualOopPos);
+                var rankedOop = legalOop
                     .OrderByDescending(r => assignedPlayer != null ? PlayerEvaluator.EvaluateOopRole(assignedPlayer, actualOopPos, r) : 0.0)
                     .ToList();
-                FmIpRole fallbackIpRole = ipFallbacks.Count > 0 ? ipFallbacks[0] : (legalIp.Count > 0 ? legalIp[0] : FmIpRole.CentralMidfielder);
-                FmOopRole fallbackOopRole = oopFallbacks.Count > 0 ? oopFallbacks[0] : (legalOop.Count > 0 ? legalOop[0] : FmOopRole.OPCentralMidfielder);
+                FmOopRole safeOopRole = legalOop.Contains(evSlot.OopRole)
+                    ? evSlot.OopRole
+                    : (rankedOop.Count > 0 ? rankedOop[0] : FmOopRole.OPCentralMidfielder);
 
-                if (liveOrderedSlots[liveIdx] != null)
+                var ipFallbacks = rankedIp.Where(r => r != safeIpRole).ToList();
+                var oopFallbacks = rankedOop.Where(r => r != safeOopRole).ToList();
+                FmIpRole fallbackIpRole = ipFallbacks.Count > 0 ? ipFallbacks[0] : safeIpRole;
+                FmOopRole fallbackOopRole = oopFallbacks.Count > 0 ? oopFallbacks[0] : safeOopRole;
+
+                Action<FmIpRole, FmOopRole> syncLiveSlotRole = (ipR, oopR) =>
                 {
-                    liveOrderedSlots[liveIdx].IpRole = safeIpRole;
-                    liveOrderedSlots[liveIdx].OopRole = safeOopRole;
-                }
+                    var slotObj = liveOrderedSlots[liveIdx];
+                    if (slotObj == null) return;
+                    slotObj.IpRole = ipR;
+                    slotObj.OopRole = oopR;
+                    if (assignedPlayer != null)
+                    {
+                        double ipE = PlayerEvaluator.EvaluateIpRole(assignedPlayer, actualIpPos, ipR);
+                        double oopE = PlayerEvaluator.EvaluateOopRole(assignedPlayer, actualOopPos, oopR);
+                        slotObj.IpEff = Math.Round(ipE, 1);
+                        slotObj.OopEff = Math.Round(oopE, 1);
+                        slotObj.CombinedEff = Math.Round(0.55 * ipE + 0.45 * oopE, 1);
+                    }
+                };
+                syncLiveSlotRole(safeIpRole, safeOopRole);
 
                 actions.Add(next =>
                 {
@@ -320,7 +335,7 @@ namespace FM27Assistant
                             BindChannelClient.WritePropWithContextDiag(tacticRef, "PositionRole", ctx, FMProtocol.DynULong((ulong)fallbackIpRole), diag2 =>
                             {
                                 Plugin.Logger?.LogInfo($"[TacticWriter] Slot {liveIdx} IP Role fallback {fallbackIpRole} -> {diag2}");
-                                if (liveOrderedSlots[liveIdx] != null) liveOrderedSlots[liveIdx].IpRole = fallbackIpRole;
+                                syncLiveSlotRole(fallbackIpRole, liveOrderedSlots[liveIdx]?.OopRole ?? safeOopRole);
                                 next();
                             }, 1.4f);
                         }
@@ -340,7 +355,7 @@ namespace FM27Assistant
                             BindChannelClient.WritePropWithContextDiag(tacticRef, "PositionRole", ctx, FMProtocol.DynULong((ulong)fallbackOopRole), diag2 =>
                             {
                                 Plugin.Logger?.LogInfo($"[TacticWriter] Slot {liveIdx} OOP Role fallback {fallbackOopRole} -> {diag2}");
-                                if (liveOrderedSlots[liveIdx] != null) liveOrderedSlots[liveIdx].OopRole = fallbackOopRole;
+                                syncLiveSlotRole(liveOrderedSlots[liveIdx]?.IpRole ?? safeIpRole, fallbackOopRole);
                                 next();
                             }, 1.4f);
                         }
@@ -402,7 +417,7 @@ namespace FM27Assistant
                         : (liveOrderedSlots[liveIdx] != null ? liveOrderedSlots[liveIdx].PlayerUid : 0);
                 }
 
-                ApplyMatchdayLineupOnly(tacticRef, orderedForLiveSlots, (ok, msg) =>
+                ApplyMatchdayLineupInternal(tacticRef, orderedForLiveSlots, (ok, msg) =>
                 {
                     IsBusy = false;
                     Status = ok ? $"Applied tactic + XI ({tactic.SummaryLine})!" : $"Applied tactic (XI note: {msg})";
@@ -412,6 +427,27 @@ namespace FM27Assistant
         }
 
         public static void ApplyMatchdayLineupOnly(TacticReference tacticRef, int[] starterUidsByLiveSlot, Action<bool, string> onDone)
+        {
+            if (IsBusy)
+            {
+                onDone?.Invoke(false, "TacticWriter is already busy.");
+                return;
+            }
+            if (Plugin.LiveInterop == null || tacticRef == null || starterUidsByLiveSlot == null || starterUidsByLiveSlot.Length < 11)
+            {
+                onDone?.Invoke(false, "Invalid lineup args.");
+                return;
+            }
+
+            IsBusy = true;
+            ApplyMatchdayLineupInternal(tacticRef, starterUidsByLiveSlot, (ok, msg) =>
+            {
+                IsBusy = false;
+                onDone?.Invoke(ok, msg);
+            });
+        }
+
+        private static void ApplyMatchdayLineupInternal(TacticReference tacticRef, int[] starterUidsByLiveSlot, Action<bool, string> onDone)
         {
             if (Plugin.LiveInterop == null || tacticRef == null || starterUidsByLiveSlot == null || starterUidsByLiveSlot.Length < 11)
             {
