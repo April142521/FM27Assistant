@@ -360,13 +360,23 @@ namespace FM27Assistant
         }
 
         /// <summary>
-        /// Strips FM27's encoded entity-link base64 prefix token (e.g. "BAAAACAx...= 梅瑟镇")
-        /// and zero-width spaces to recover the clean display name.
+        /// Strips FM27's encoded entity-link wrapper ("\u0001<base64>\u0002<DisplayName>\u0001")
+        /// as well as space-delimited base64 prefixes and zero-width spaces.
         /// </summary>
         public static string CleanDisplayName(string raw)
         {
-            string s = CleanText(raw);
-            if (string.IsNullOrEmpty(s)) return "";
+            if (string.IsNullOrEmpty(raw)) return "";
+            string s = raw.Replace("\u200B", "");
+
+            // Primary FM27 format: \u0001<base64>\u0002<DisplayName>\u0001
+            int stx = s.IndexOf('\u0002');
+            if (stx >= 0 && stx < s.Length - 1)
+            {
+                s = s.Substring(stx + 1);
+            }
+            s = s.Replace("\u0001", "").Replace("\u0002", "").Trim();
+
+            // Fallback space-delimited base64 prefix
             int sp = s.IndexOf(' ');
             if (sp >= 24 && sp < s.Length - 1)
             {

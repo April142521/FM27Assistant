@@ -191,12 +191,12 @@ namespace FM27Assistant
             }
 
             Status = $"Applying #{cand.Rank} to Slot {TargetTacticSlot}...";
-            TacticWriter.ApplyEvolvedTactic(cand, LastSnapshot, TargetTacticSlot, IncludeYouthAndReserves, PickXiOnApply, (ok, msg) =>
+            TacticWriter.ApplyEvolvedTactic(cand, LastSnapshot, TargetTacticSlot, IncludeYouthAndReserves, PickXiOnApply, (ok, msg, liveState) =>
             {
                 Status = msg;
                 if (ok)
                 {
-                    ActiveSavedState = EvolvedTacticState.FromEvolved(cand, Plugin.CurrentClubUid, Plugin.CurrentTeamUid, TargetTacticSlot);
+                    ActiveSavedState = liveState ?? EvolvedTacticState.FromEvolved(cand, Plugin.CurrentClubUid, Plugin.CurrentTeamUid, TargetTacticSlot);
                     try
                     {
                         EvolvedTacticStore.SaveState(StatePath, ActiveSavedState);

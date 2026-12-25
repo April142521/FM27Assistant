@@ -61,21 +61,21 @@ namespace FM27Assistant
             int targetSlot,
             bool includeYouthAndReserves,
             bool pickStartingXi,
-            Action<bool, string> onDone)
+            Action<bool, string, EvolvedTacticState> onDone)
         {
             if (IsBusy)
             {
-                onDone?.Invoke(false, "TacticWriter is already busy.");
+                onDone?.Invoke(false, "TacticWriter is already busy.", null);
                 return;
             }
             if (tactic == null || tactic.Slots == null || tactic.Slots.Length < 11)
             {
-                onDone?.Invoke(false, "No valid evolved tactic selected.");
+                onDone?.Invoke(false, "No valid evolved tactic selected.", null);
                 return;
             }
             if (Plugin.LiveInterop == null || Plugin.LiveBindings == null || Plugin.SessionGuid <= 0 || Plugin.CurrentTeamUid <= 0)
             {
-                onDone?.Invoke(false, "Session not ready (open Tactics screen once).");
+                onDone?.Invoke(false, "Session not ready (open Tactics screen once).", null);
                 return;
             }
 
@@ -123,31 +123,30 @@ namespace FM27Assistant
                     Plugin.Logger?.LogWarning($"[TacticWriter] RevertPI err (continuing): {ex.Message}");
                 }
 
-                // Step 3: Set IP Formation then OOP Formation
+                // Step 3: Set IP Formation then OOP Formation via verified TeamTactic::Formation (Contexts=[InPossession])
                 BindChannelClient.Delay(0.15f, () =>
                 {
                     Status = $"Applying IP ({tactic.IpFormation}) & OOP ({tactic.OopFormation})...";
-                    SendFormationChange(tacticRef, tactic.IpFormation, isInPossession: true);
-
-                    BindChannelClient.Delay(0.25f, () =>
+                    WriteFormationPhase(tacticRef, tactic.IpFormation, isInPossession: true, () =>
                     {
-                        SendFormationChange(tacticRef, tactic.OopFormation, isInPossession: false);
-
-                        // Step 4: Read live TacticalPositionsCombined to get FM27's exact 0..10 slot mapping!
-                        BindChannelClient.Delay(0.35f, () =>
+                        BindChannelClient.Delay(0.20f, () =>
                         {
-                            Status = "Reading live FM27 0..10 slot layout...";
-                            BindChannelClient.ReadProp(tacticRef, "TacticalPositionsCombined", tv =>
+                            WriteFormationPhase(tacticRef, tactic.OopFormation, isInPossession: false, () =>
                             {
-                                var liveSlots = ParseLiveTacticSlots(tv);
-                                Plugin.Logger?.LogInfo($"[TacticWriter] Live TacticalPositionsCombined count={liveSlots.Count}");
+                                // Step 4: Read live TacticalPositionsCombined to get FM27's exact 0..10 slot mapping!
+                                BindChannelClient.Delay(0.30f, () =>
+                                {
+                                    Status = "Reading live FM27 0..10 slot layout...";
+                                    BindChannelClient.ReadProp(tacticRef, "TacticalPositionsCombined", tv =>
+                                    {
+                                        var liveSlots = ParseLiveTacticSlots(tv);
+                                        Plugin.Logger?.LogInfo($"[TacticWriter] Live TacticalPositionsCombined count={liveSlots.Count}");
 
-                                // Match each evolved slot to FM27's exact live TeamSelectionIndex (0..10)
-                                var slotMap = MatchEvolvedToLiveSlots(tactic.Slots, liveSlots);
-
-                                // Step 5: Write all 11 IP & 11 OOP roles using runtime-resolved contexts
-                                WriteRolesAndInstructions(tacticRef, tactic, snapshot, slotMap, liveSlots, includeYouthAndReserves, pickStartingXi, onDone);
-                            }, 2.5f);
+                                        var slotMap = MatchEvolvedToLiveSlots(tactic.Slots, liveSlots);
+                                        WriteRolesAndInstructions(tacticRef, tactic, snapshot, slotMap, liveSlots, includeYouthAndReserves, pickStartingXi, onDone);
+                                    }, 2.5f);
+                                });
+                            });
                         });
                     });
                 });
@@ -170,7 +169,7 @@ namespace FM27Assistant
                         IsBusy = false;
                         string msg = $"Slot {targetSlot} empty - create it in FM27 Tactics first, or apply to Slot 1.";
                         Status = msg;
-                        onDone?.Invoke(false, msg);
+                        onDone?.Invoke(false, msg, null);
                         return;
                     }
                     proceedWithSlot();
@@ -178,21 +177,32 @@ namespace FM27Assistant
             }
         }
 
-        private static void SendFormationChange(TeamTacticReference tacticRef, FmFormation formation, bool isInPossession)
+        private static void WriteFormationPhase(TeamTacticReference tacticRef, FmFormation formation, bool isInPossession, Action onDone)
         {
-            try
+            var ctx = new Dictionary<string, TypedValue> { ["InPossession"] = FMProtocol.DynBool(isInPossession) };
+            BindChannelClient.WritePropWithContextDiag(tacticRef, "Formation", ctx, FMProtocol.DynInt((int)formation), diag =>
             {
-                // EventFmxChangeFormation (95) with Formation + IsInPossession
-                var payload = new DynamicReference();
-                payload[FMProtocol.PropPropertyValue] = FMProtocol.DynInt((int)formation);
-                payload[FMProtocol.PropIsInPossession] = FMProtocol.DynBool(isInPossession);
-                Plugin.LiveInterop.SendEvent((uint)InteropEventIDs.EventFmxChangeFormation, tacticRef, FMProtocol.DynRef(payload));
-                Plugin.Logger?.LogInfo($"[TacticWriter] Sent EventFmxChangeFormation({formation}={(int)formation}, IP={isInPossession})");
-            }
-            catch (Exception ex)
-            {
-                Plugin.Logger?.LogWarning($"[TacticWriter] ChangeFormation({formation}, IP={isInPossession}) err: {ex.Message}");
-            }
+                Plugin.Logger?.LogInfo($"[TacticWriter] Formation(IP={isInPossession})={formation}({(int)formation}) -> {diag}");
+                // If Formation expects a DisplayValuePair DynamicReference instead of bare DynamicNumber, retry with DynamicReference
+                if (diag != null && diag.Contains("DynamicReference") && !diag.Contains($"DynamicNumber({(int)formation})"))
+                {
+                    var dr = FMProtocol.DynRef(FMProtocol.BuildDisplayPropValue("", (int)formation));
+                    BindChannelClient.WritePropWithContextDiag(tacticRef, "Formation", ctx, dr, diag2 =>
+                    {
+                        Plugin.Logger?.LogInfo($"[TacticWriter] Formation(IP={isInPossession}) DynamicRef retry -> {diag2}");
+                        onDone?.Invoke();
+                    }, 1.8f);
+                }
+                else
+                {
+                    // Also check live FormationName for clear log proof
+                    BindChannelClient.ReadPropWithContext(tacticRef, "FormationName", ctx, nameTv =>
+                    {
+                        Plugin.Logger?.LogInfo($"[TacticWriter] Live FormationName(IP={isInPossession}) = '{FMProtocol.TryExtractString(nameTv)}'");
+                        onDone?.Invoke();
+                    }, 1.0f);
+                }
+            }, 2.0f);
         }
 
         private static void WriteRolesAndInstructions(
@@ -203,7 +213,7 @@ namespace FM27Assistant
             List<LiveTacticSlot> liveSlots,
             bool includeYouthAndReserves,
             bool pickStartingXi,
-            Action<bool, string> onDone)
+            Action<bool, string, EvolvedTacticState> onDone)
         {
             var roleCtxNames = GetRequiredContextNames(PropIdPositionRole);
             var tiCtxNames = GetRequiredContextNames(PropIdSelectedTiOption);
@@ -223,34 +233,61 @@ namespace FM27Assistant
                 }, 2.0f);
             });
 
-            // 2. Write 11 IP roles & 11 OOP roles
+            // 2. Write 11 IP roles & 11 OOP roles (validating role legality against live slot position & preventing blank role 0!)
             var liveByIdx = liveSlots.ToDictionary(x => x.TeamSelectionIndex);
             for (int s = 0; s < 11; s++)
             {
                 var evSlot = tactic.Slots[s];
                 int liveIdx = liveIdxForEvolvedSlot[s];
-                uint ipMask = liveByIdx.TryGetValue(liveIdx, out var ls) ? ls.IpMask : PosIdToMask(evSlot.IpPos);
-                uint oopMask = liveByIdx.TryGetValue(liveIdx, out var ls2) ? ls2.OopMask : PosIdToMask(evSlot.OopPos);
+                var liveSlot = liveByIdx.TryGetValue(liveIdx, out var ls) ? ls : null;
+                FmPositionId actualIpPos = liveSlot != null ? liveSlot.IpPos : evSlot.IpPos;
+                FmPositionId actualOopPos = liveSlot != null ? liveSlot.OopPos : evSlot.OopPos;
+                uint ipMask = liveSlot != null ? liveSlot.IpMask : PosIdToMask(actualIpPos);
+                uint oopMask = liveSlot != null ? liveSlot.OopMask : PosIdToMask(actualOopPos);
+
+                // Ensure the role we write is legal for FM27's actual live slot position!
+                var legalIp = RoleWeightCatalog.GetLegalIpRoles(actualIpPos);
+                FmIpRole safeIpRole = legalIp.Contains(evSlot.IpRole) ? evSlot.IpRole : (legalIp.Count > 0 ? legalIp[0] : FmIpRole.CentralMidfielder);
+                var legalOop = RoleWeightCatalog.GetLegalOopRoles(actualOopPos);
+                FmOopRole safeOopRole = legalOop.Contains(evSlot.OopRole) ? evSlot.OopRole : (legalOop.Count > 0 ? legalOop[0] : FmOopRole.OPCentralMidfielder);
+                FmIpRole fallbackIpRole = legalIp.Count > 0 ? legalIp[0] : FmIpRole.CentralMidfielder;
+                FmOopRole fallbackOopRole = legalOop.Count > 0 ? legalOop[0] : FmOopRole.OPCentralMidfielder;
 
                 actions.Add(next =>
                 {
-                    Status = $"Writing IP role {evSlot.IpPos}: {evSlot.IpRole}...";
+                    Status = $"Writing IP role {actualIpPos}: {safeIpRole}...";
                     var ctx = BuildRoleContexts(roleCtxNames, liveIdx, isInPossession: true, ipMask);
-                    BindChannelClient.WritePropWithContextDiag(tacticRef, "PositionRole", ctx, FMProtocol.DynULong((ulong)evSlot.IpRole), diag =>
+                    BindChannelClient.WritePropWithContextDiag(tacticRef, "PositionRole", ctx, FMProtocol.DynULong((ulong)safeIpRole), diag =>
                     {
-                        Plugin.Logger?.LogInfo($"[TacticWriter] Slot {liveIdx} IP Role {evSlot.IpRole} -> {diag}");
-                        next();
+                        Plugin.Logger?.LogInfo($"[TacticWriter] Slot {liveIdx} ({actualIpPos}) IP Role {safeIpRole} -> {diag}");
+                        if (diag != null && diag.Contains("after=DynamicNumber(0)") && safeIpRole != fallbackIpRole)
+                        {
+                            BindChannelClient.WritePropWithContextDiag(tacticRef, "PositionRole", ctx, FMProtocol.DynULong((ulong)fallbackIpRole), diag2 =>
+                            {
+                                Plugin.Logger?.LogInfo($"[TacticWriter] Slot {liveIdx} IP Role fallback {fallbackIpRole} -> {diag2}");
+                                next();
+                            }, 1.4f);
+                        }
+                        else next();
                     }, 1.6f);
                 });
 
                 actions.Add(next =>
                 {
-                    Status = $"Writing OOP role {evSlot.OopPos}: {evSlot.OopRole}...";
+                    Status = $"Writing OOP role {actualOopPos}: {safeOopRole}...";
                     var ctx = BuildRoleContexts(roleCtxNames, liveIdx, isInPossession: false, oopMask);
-                    BindChannelClient.WritePropWithContextDiag(tacticRef, "PositionRole", ctx, FMProtocol.DynULong((ulong)evSlot.OopRole), diag =>
+                    BindChannelClient.WritePropWithContextDiag(tacticRef, "PositionRole", ctx, FMProtocol.DynULong((ulong)safeOopRole), diag =>
                     {
-                        Plugin.Logger?.LogInfo($"[TacticWriter] Slot {liveIdx} OOP Role {evSlot.OopRole} -> {diag}");
-                        next();
+                        Plugin.Logger?.LogInfo($"[TacticWriter] Slot {liveIdx} ({actualOopPos}) OOP Role {safeOopRole} -> {diag}");
+                        if (diag != null && diag.Contains("after=DynamicNumber(0)") && safeOopRole != fallbackOopRole)
+                        {
+                            BindChannelClient.WritePropWithContextDiag(tacticRef, "PositionRole", ctx, FMProtocol.DynULong((ulong)fallbackOopRole), diag2 =>
+                            {
+                                Plugin.Logger?.LogInfo($"[TacticWriter] Slot {liveIdx} OOP Role fallback {fallbackOopRole} -> {diag2}");
+                                next();
+                            }, 1.4f);
+                        }
+                        else next();
                     }, 1.6f);
                 });
             }
@@ -284,6 +321,41 @@ namespace FM27Assistant
                 });
             }
 
+            // Build live-slot-ordered EvolvedTacticState so MatchdayLineupResolver aligns 1:1 with FM27's live 0..10 indices!
+            var liveOrderedSlots = new EvolvedSlot[11];
+            for (int s = 0; s < 11; s++)
+            {
+                int liveIdx = liveIdxForEvolvedSlot[s];
+                if (liveIdx < 0 || liveIdx >= 11) liveIdx = s;
+                var src = tactic.Slots[s];
+                var ls = liveByIdx.TryGetValue(liveIdx, out var found) ? found : null;
+                liveOrderedSlots[liveIdx] = new EvolvedSlot
+                {
+                    SlotIndex = liveIdx,
+                    PlayerUid = src.PlayerUid,
+                    PlayerName = src.PlayerName,
+                    PlayerTier = src.PlayerTier,
+                    IpPos = ls != null ? ls.IpPos : src.IpPos,
+                    OopPos = ls != null ? ls.OopPos : src.OopPos,
+                    IpRole = src.IpRole,
+                    OopRole = src.OopRole,
+                    IpEff = src.IpEff,
+                    OopEff = src.OopEff,
+                    CombinedEff = src.CombinedEff
+                };
+            }
+            var liveState = new EvolvedTacticState
+            {
+                ClubUid = Plugin.CurrentClubUid,
+                TeamUid = Plugin.CurrentTeamUid,
+                TacticSlot = TacticManager.TargetTacticSlot,
+                IpFormation = tactic.IpFormation,
+                OopFormation = tactic.OopFormation,
+                Slots = liveOrderedSlots,
+                Instructions = tactic.Instructions != null ? tactic.Instructions.Clone() : new TeamInstructionPlan(),
+                SavedAtIso = System.DateTime.UtcNow.ToString("o")
+            };
+
             // Execute action queue cleanly with short frame spacing
             RunQueue(actions, 0, () =>
             {
@@ -291,30 +363,28 @@ namespace FM27Assistant
                 {
                     IsBusy = false;
                     Status = $"Applied {tactic.SummaryLine}!";
-                    onDone?.Invoke(true, Status);
+                    onDone?.Invoke(true, Status, liveState);
                     return;
                 }
 
-                // Resolve match-fit starters (protecting season healthy plan while patching any <=28d knock)
-                var savedState = EvolvedTacticState.FromEvolved(tactic, Plugin.CurrentClubUid, Plugin.CurrentTeamUid, TacticManager.TargetTacticSlot);
+                // Resolve match-fit starters directly in FM27's live 0..10 slot order!
                 var resolved = snapshot != null
-                    ? MatchdayLineupResolver.Resolve(savedState, snapshot, includeYouthAndReserves)
+                    ? MatchdayLineupResolver.Resolve(liveState, snapshot, includeYouthAndReserves)
                     : null;
 
                 var orderedForLiveSlots = new int[11];
-                for (int s = 0; s < 11; s++)
+                for (int liveIdx = 0; liveIdx < 11; liveIdx++)
                 {
-                    int uid = (resolved != null && resolved.Valid) ? resolved.StarterUids[s] : tactic.Slots[s].PlayerUid;
-                    int liveIdx = liveIdxForEvolvedSlot[s];
-                    if (liveIdx >= 0 && liveIdx < 11)
-                        orderedForLiveSlots[liveIdx] = uid;
+                    orderedForLiveSlots[liveIdx] = (resolved != null && resolved.Valid)
+                        ? resolved.StarterUids[liveIdx]
+                        : (liveOrderedSlots[liveIdx] != null ? liveOrderedSlots[liveIdx].PlayerUid : 0);
                 }
 
                 ApplyMatchdayLineupOnly(tacticRef, orderedForLiveSlots, (ok, msg) =>
                 {
                     IsBusy = false;
                     Status = ok ? $"Applied tactic + XI ({tactic.SummaryLine})!" : $"Applied tactic (XI note: {msg})";
-                    onDone?.Invoke(true, Status);
+                    onDone?.Invoke(true, Status, liveState);
                 });
             });
         }
@@ -330,7 +400,8 @@ namespace FM27Assistant
             Status = "Applying evolved Starting XI...";
             int guid = Plugin.SessionGuid;
 
-            // Dispatch EventFmxTeamSelectionPickPlayer for slots 0..10 spaced gently, then EventFmxQuickPickUnpickedOnly for bench
+            // Write verified TeamTactic::PlayerFromTeamSelectionIndex (Contexts=[TeamSelectionIndex]) for slots 0..10,
+            // then invoke EventFmxQuickPickUnpickedOnly to fill legal bench seats without touching our 11 starters.
             var steps = new List<Action<Action>>();
             for (int slot = 0; slot < 11; slot++)
             {
@@ -340,19 +411,13 @@ namespace FM27Assistant
 
                 steps.Add(next =>
                 {
-                    try
+                    var ctx = new Dictionary<string, TypedValue> { ["TeamSelectionIndex"] = FMProtocol.DynInt(liveSlot) };
+                    var pRef = FMProtocol.DynInteropRef(FMProtocol.BuildPersonRef(guid, pUid));
+                    BindChannelClient.WritePropWithContextDiag(tacticRef, "PlayerFromTeamSelectionIndex", ctx, pRef, diag =>
                     {
-                        var payload = new DynamicReference();
-                        payload[FMProtocol.PropTeamSelectionIndex] = FMProtocol.DynInt(liveSlot);
-                        payload[FMProtocol.PropPerson] = FMProtocol.DynInteropRef(FMProtocol.BuildPersonRef(guid, pUid));
-                        payload[FMProtocol.PropPlayer] = FMProtocol.DynInteropRef(FMProtocol.BuildPersonRef(guid, pUid));
-                        Plugin.LiveInterop.SendEvent((uint)InteropEventIDs.EventFmxTeamSelectionPickPlayer, tacticRef, FMProtocol.DynRef(payload));
-                    }
-                    catch (Exception ex)
-                    {
-                        Plugin.Logger?.LogWarning($"[TacticWriter] PickPlayer slot={liveSlot} uid={pUid} err: {ex.Message}");
-                    }
-                    BindChannelClient.Delay(0.04f, next);
+                        Plugin.Logger?.LogInfo($"[TacticWriter] PickXI Slot {liveSlot} <- Person {pUid} -> {diag}");
+                        next();
+                    }, 1.4f);
                 });
             }
 
@@ -360,7 +425,6 @@ namespace FM27Assistant
             {
                 try
                 {
-                    // Auto-fill bench seats (subs + backup GK) without overwriting our 11 locked starters!
                     Plugin.LiveInterop.SendEvent((uint)InteropEventIDs.EventFmxQuickPickUnpickedOnly, tacticRef, FMProtocol.DynBool(true));
                     Plugin.Logger?.LogInfo("[TacticWriter] Sent EventFmxQuickPickUnpickedOnly for bench seats.");
                 }

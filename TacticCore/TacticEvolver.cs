@@ -858,6 +858,8 @@ namespace FM27Assistant.TacticCore
             int creatorCount = 0;
             int boxThreatCount = 0;
             int poacherCount = 0;
+            int ipCbCount = 0;
+            bool hasOverlappingCb = false;
             bool leftWidth = false;
             bool rightWidth = false;
             int aggressivePressers = 0;
@@ -893,6 +895,9 @@ namespace FM27Assistant.TacticCore
                     var ipMeta = RoleWeightCatalog.GetIpMeta(ipRoles[ipRi]);
                     var oopMeta = RoleWeightCatalog.GetOopMeta(oopRoles[oopRi]);
                     var ipCoord = FormationCatalog.GetCoord(ipPos);
+
+                    if (ipPos == FmPositionId.DCL || ipPos == FmPositionId.DC || ipPos == FmPositionId.DCR) ipCbCount++;
+                    if (ipRoles[ipRi] == FmIpRole.OverlappingCentreBack) hasOverlappingCb = true;
 
                     if (ipMeta.IsRestDefense) restDefenseCount++;
                     if (ipMeta.IsCreator) creatorCount++;
@@ -975,6 +980,7 @@ namespace FM27Assistant.TacticCore
             else syn -= 12.0;
 
             if (poacherCount >= 2 && creatorCount == 0) syn -= 8.0;
+            if (hasOverlappingCb && ipCbCount < 3) syn -= 14.0; // Overlapping CB only belongs in 3-CB/5-back systems!
 
             // OOP press/cover balance
             if (aggressivePressers >= 1 && coverOrScreeners >= 1) syn += 6.0;

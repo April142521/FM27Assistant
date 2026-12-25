@@ -471,7 +471,7 @@ namespace FM27Assistant.TacticCore
             var wb = new[] { FmIpRole.WingBack, FmIpRole.AdvancedWingBack, FmIpRole.InsideWingBack, FmIpRole.PlaymakingWingBack, FmIpRole.FullBack };
             var dmCenter = new[] { FmIpRole.DefensiveMidfielder, FmIpRole.Anchor, FmIpRole.HalfBack, FmIpRole.DeepLyingPlaymaker, FmIpRole.BallWinningMidfielder, FmIpRole.Regista };
             var dmSide = new[] { FmIpRole.DefensiveMidfielder, FmIpRole.Anchor, FmIpRole.DeepLyingPlaymaker, FmIpRole.BallWinningMidfielder, FmIpRole.Regista, FmIpRole.SegundoVolante };
-            var wm = new[] { FmIpRole.WideMidfielder, FmIpRole.Winger, FmIpRole.InsideWinger, FmIpRole.DefensiveWinger, FmIpRole.PlaymakingWinger, FmIpRole.WideCentralMidfielder };
+            var wm = new[] { FmIpRole.WideMidfielder, FmIpRole.Winger, FmIpRole.InsideWinger, FmIpRole.PlaymakingWinger, FmIpRole.WideCentralMidfielder };
             var cmCenter = new[] { FmIpRole.CentralMidfielder, FmIpRole.DeepLyingPlaymaker, FmIpRole.BoxToBoxMidfielder, FmIpRole.BoxToBoxPlaymaker, FmIpRole.BallWinningMidfielder, FmIpRole.MidfieldPlaymaker, FmIpRole.AdvancedPlaymaker };
             var cmSide = new[] { FmIpRole.CentralMidfielder, FmIpRole.DeepLyingPlaymaker, FmIpRole.BoxToBoxMidfielder, FmIpRole.BoxToBoxPlaymaker, FmIpRole.BallWinningMidfielder, FmIpRole.MidfieldPlaymaker, FmIpRole.AdvancedPlaymaker, FmIpRole.Mezzala, FmIpRole.ChannelMidfielder };
             var amWide = new[] { FmIpRole.Winger, FmIpRole.InsideWinger, FmIpRole.InsideForward, FmIpRole.WideForward, FmIpRole.PlaymakingWinger, FmIpRole.WideTargetForward, FmIpRole.AdvancedPlaymaker, FmIpRole.FreeRole };

@@ -21,6 +21,101 @@ namespace FM27Assistant
         public static string Status { get; private set; } = "Idle.";
 
         private static readonly HashSet<int> LoggedUnknownAttrIds = new HashSet<int>();
+        private static Dictionary<string, List<string>> _personPropContexts;
+        private static bool _personSchemaLogged = false;
+
+        private static Dictionary<string, List<string>> GetPersonPropContextMap()
+        {
+            if (_personPropContexts != null) return _personPropContexts;
+            var map = new Dictionary<string, List<string>>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                var props = new Il2CppSystem.Collections.Generic.List<SI.Bindable.Reference.Core.PropertyID>();
+                PersonReference.GetPropertiesInternal(props);
+                for (int i = 0; i < props.Count; i++)
+                {
+                    var p = props[i];
+                    string raw = p.ToString();
+                    int colon = raw.IndexOf(':');
+                    string propName = colon > 0 ? raw.Substring(0, colon) : raw;
+
+                    var ctxs = new Il2CppSystem.Collections.Generic.List<SI.Bindable.Reference.Core.ContextID>();
+                    PersonReference.GetContextsInternal(p.ID, ctxs);
+                    if (ctxs.Count > 0)
+                    {
+                        var names = new List<string>(ctxs.Count);
+                        for (int c = 0; c < ctxs.Count; c++)
+                        {
+                            string craw = ctxs[c].ToString();
+                            int cc = craw.IndexOf(':');
+                            names.Add(cc > 0 ? craw.Substring(0, cc) : craw);
+                        }
+                        map[propName] = names;
+                    }
+                }
+
+                if (!_personSchemaLogged)
+                {
+                    _personSchemaLogged = true;
+                    string[] watch = { "AttributesTechnical", "AttributesMental", "AttributesPhysical", "AttributesGoalkeeping", "PlayerStatusFlagsForTeam", "PositionAptitudeList", "TacticsUnavailabilityStatus" };
+                    foreach (var w in watch)
+                    {
+                        string ctxStr = map.TryGetValue(w, out var lst) ? string.Join(",", lst) : "(none)";
+                        Plugin.Logger?.LogInfo($"[SquadReader] PersonProp '{w}' required contexts=[{ctxStr}]");
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Plugin.Logger?.LogWarning($"[SquadReader] GetPersonPropContextMap err: {ex.Message}");
+            }
+            _personPropContexts = map;
+            return map;
+        }
+
+        private static Dictionary<string, TypedValue> BuildPersonContexts(string propName, int guid, int teamUid)
+        {
+            var map = GetPersonPropContextMap();
+            if (!map.TryGetValue(propName, out var req) || req == null || req.Count == 0)
+                return null;
+
+            var dict = new Dictionary<string, TypedValue>();
+            foreach (var name in req)
+            {
+                string low = name.ToLowerInvariant();
+                if (low == "human" || low.Contains("human") || low.Contains("manager"))
+                {
+                    if (Plugin.HumanUid > 0)
+                        dict[name] = FMProtocol.DynInteropRef(FMProtocol.BuildPersonRef(guid, Plugin.HumanUid));
+                }
+                else if (low == "team" || low.Contains("team"))
+                {
+                    int t = teamUid > 0 ? teamUid : Plugin.CurrentTeamUid;
+                    if (t > 0)
+                        dict[name] = FMProtocol.DynInteropRef(FMProtocol.BuildTeamRef(guid, t));
+                }
+                else if (low.Contains("tactic"))
+                {
+                    if (Plugin.CurrentTeamUid > 0)
+                        dict[name] = FMProtocol.DynInteropRef(FMProtocol.BuildTeamTacticRef(guid, Plugin.CurrentTeamUid, 1));
+                }
+                else if (low.Contains("inpossession"))
+                {
+                    dict[name] = FMProtocol.DynBool(true);
+                }
+                else if (low.Contains("role") || low.Contains("position"))
+                {
+                    dict[name] = FMProtocol.DynUInt(0u);
+                }
+            }
+            return dict.Count > 0 ? dict : null;
+        }
+
+        private static void ReadPersonProp(PlayerEntry entry, string propName, Action<TypedValue> onDone, float timeoutSec)
+        {
+            var ctx = BuildPersonContexts(propName, Plugin.SessionGuid, entry.SourceTeamUid);
+            BindChannelClient.ReadPropWithContext(entry.Ref, propName, ctx, onDone, timeoutSec);
+        }
 
         public static void CaptureClubSquad(bool includeYouthAndReserves, Action<SquadSnapshot, string> onDone)
         {
@@ -253,7 +348,7 @@ namespace FM27Assistant
                 return;
             }
 
-            int batchSize = matchdayRefreshOnly ? 8 : 4;
+            int batchSize = matchdayRefreshOnly ? 10 : 4;
             int end = Math.Min(entries.Count, offset + batchSize);
             int remaining = end - offset;
             Status = matchdayRefreshOnly
@@ -274,7 +369,7 @@ namespace FM27Assistant
                     remaining--;
                     if (remaining == 0)
                     {
-                        BindChannelClient.Delay(0.03f, () =>
+                        BindChannelClient.Delay(matchdayRefreshOnly ? 0.01f : 0.03f, () =>
                             ReadPlayersInBatches(entries, end, snapshot, cachedByUid, matchdayRefreshOnly, onDone));
                     }
                 });
@@ -296,6 +391,7 @@ namespace FM27Assistant
             };
 
             bool fullRead = cachedAttrs == null;
+            float tShort = fullRead ? 1.5f : 0.75f;
             int pending = fullRead ? 16 : 6;
             Action doneOne = () =>
             {
@@ -303,80 +399,79 @@ namespace FM27Assistant
                 if (pending == 0) onDone?.Invoke(player);
             };
 
-            // Always read live availability & fitness (6 fast props)
-            BindChannelClient.ReadProp(entry.Ref, "Condition", tv =>
+            // Always read live availability & fitness (6 fast props, with auto-resolved contexts!)
+            ReadPersonProp(entry, "Condition", tv =>
             {
                 if (FMProtocol.TryExtractInt(tv, out int c)) player.ConditionPct = Math.Max(0, Math.Min(100, c));
                 doneOne();
-            }, 1.5f);
+            }, tShort);
 
-            BindChannelClient.ReadProp(entry.Ref, "Fatigue", tv =>
+            ReadPersonProp(entry, "Fatigue", tv =>
             {
                 if (FMProtocol.TryExtractInt(tv, out int fat) && fat >= 600)
                     player.IsHeavyFatigue = true;
                 doneOne();
-            }, 1.5f);
+            }, tShort);
 
-            BindChannelClient.ReadProp(entry.Ref, "CurrentInjury", tv =>
+            ReadPersonProp(entry, "CurrentInjury", tv =>
             {
                 ParseCurrentInjury(tv, player);
                 doneOne();
-            }, 1.5f);
+            }, tShort);
 
-            BindChannelClient.ReadProp(entry.Ref, "PlayerStatusFlagsForTeam", tv =>
+            ReadPersonProp(entry, "PlayerStatusFlagsForTeam", tv =>
             {
                 ParseStatusFlags(tv, player);
                 doneOne();
-            }, 1.5f);
+            }, tShort);
 
-            BindChannelClient.ReadProp(entry.Ref, "TacticsUnavailabilityStatus", tv =>
+            ReadPersonProp(entry, "TacticsUnavailabilityStatus", tv =>
             {
-                // -1 means available; positive values indicate unavailable/suspended/injured on tactics
                 if (FMProtocol.TryExtractInt(tv, out int u) && u >= 0 && !player.IsInjured)
                     player.IsSuspended = true;
                 doneOne();
-            }, 1.5f);
+            }, tShort);
 
-            BindChannelClient.ReadProp(entry.Ref, "IsTrialIn", tv =>
+            ReadPersonProp(entry, "IsTrialIn", tv =>
             {
                 if (FMProtocol.TryExtractBool(tv, out bool tr) && tr) player.IsTrialist = true;
                 doneOne();
-            }, 1.5f);
+            }, tShort);
 
             if (!fullRead) return;
 
-            // Full attribute & positional read (10 additional props)
-            BindChannelClient.ReadProp(entry.Ref, "Name", tv =>
+            // Full attribute & positional read (10 additional props, with auto-resolved contexts!)
+            ReadPersonProp(entry, "Name", tv =>
             {
                 string nm = FMProtocol.CleanDisplayName(FMProtocol.TryExtractString(tv));
                 if (!string.IsNullOrEmpty(nm)) player.Name = nm;
                 doneOne();
             }, 1.8f);
 
-            BindChannelClient.ReadProp(entry.Ref, "Age", tv =>
+            ReadPersonProp(entry, "Age", tv =>
             {
                 if (FMProtocol.TryExtractInt(tv, out int age) && age > 10 && age < 65) player.Age = age;
                 doneOne();
             }, 1.5f);
 
-            BindChannelClient.ReadProp(entry.Ref, "Footedness", tv =>
+            ReadPersonProp(entry, "Footedness", tv =>
             {
                 ParseFootedness(tv, player.Attrs);
                 doneOne();
             }, 1.5f);
 
-            BindChannelClient.ReadProp(entry.Ref, "PositionAptitudeList", tv =>
+            ReadPersonProp(entry, "PositionAptitudeList", tv =>
             {
                 ParsePositions(tv, player.PositionFamiliarity);
                 doneOne();
             }, 1.8f);
 
-            BindChannelClient.ReadProp(entry.Ref, "AttributesTechnical", tv => { ParseAttributeList(tv, player.Attrs, false); doneOne(); }, 1.8f);
-            BindChannelClient.ReadProp(entry.Ref, "AttributesSetPieces", tv => { ParseAttributeList(tv, player.Attrs, false); doneOne(); }, 1.8f);
-            BindChannelClient.ReadProp(entry.Ref, "AttributesMental", tv => { ParseAttributeList(tv, player.Attrs, false); doneOne(); }, 1.8f);
-            BindChannelClient.ReadProp(entry.Ref, "AttributesPhysical", tv => { ParseAttributeList(tv, player.Attrs, false); doneOne(); }, 1.8f);
-            BindChannelClient.ReadProp(entry.Ref, "AttributesGoalkeeping", tv => { ParseAttributeList(tv, player.Attrs, true); doneOne(); }, 1.8f);
-            BindChannelClient.ReadProp(entry.Ref, "AttributesTechnicalGoalkeeping", tv => { ParseAttributeList(tv, player.Attrs, true); doneOne(); }, 1.8f);
+            ReadPersonProp(entry, "AttributesTechnical", tv => { ParseAttributeList(tv, player.Attrs, false); doneOne(); }, 1.8f);
+            ReadPersonProp(entry, "AttributesSetPieces", tv => { ParseAttributeList(tv, player.Attrs, false); doneOne(); }, 1.8f);
+            ReadPersonProp(entry, "AttributesMental", tv => { ParseAttributeList(tv, player.Attrs, false); doneOne(); }, 1.8f);
+            ReadPersonProp(entry, "AttributesPhysical", tv => { ParseAttributeList(tv, player.Attrs, false); doneOne(); }, 1.8f);
+            ReadPersonProp(entry, "AttributesGoalkeeping", tv => { ParseAttributeList(tv, player.Attrs, true); doneOne(); }, 1.8f);
+            ReadPersonProp(entry, "AttributesTechnicalGoalkeeping", tv => { ParseAttributeList(tv, player.Attrs, true); doneOne(); }, 1.8f);
         }
 
         private static void ParseCurrentInjury(TypedValue tv, SquadPlayer p)
