@@ -7,3 +7,8 @@ training_config.txt
 core_team_config.txt
 loan_config.txt
 match_skip_config.txt
+tactic_config.txt
+evolved_tactic_state.json
+.superpowers/
+tests/*/bin/
+tests/*/obj/

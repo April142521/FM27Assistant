@@ -26,8 +26,14 @@ if (-not $csc -or -not (Test-Path $csc)) {
 
 New-Item -ItemType Directory -Force -Path $distDir, $pluginsDir | Out-Null
 
+$testsDir = Join-Path $srcDir "tests"
 $csFiles = Get-ChildItem -Path $srcDir -Filter "*.cs" -Recurse |
-    Where-Object { $_.FullName -notlike "$distDir\*" } |
+    Where-Object {
+        $_.FullName -notlike "$distDir\*" -and
+        $_.FullName -notlike "$testsDir\*" -and
+        $_.FullName -notlike "*\obj\*" -and
+        $_.FullName -notlike "*\bin\*"
+    } |
     Select-Object -ExpandProperty FullName
 
 if (-not $csFiles -or $csFiles.Count -eq 0) {
