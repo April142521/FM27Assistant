@@ -1,0 +1,191 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using FM27Assistant.TacticCore;
+using Xunit;
+
+namespace FM27Assistant.TacticCore.Tests
+{
+    public class PlayerEvaluatorTests
+    {
+        [Fact]
+        public void All24Positions_HaveLegalIpAndOopRoles_AndAll89RolesHaveMetadata()
+        {
+            for (int i = 1; i <= 24; i++)
+            {
+                var pos = (FmPositionId)i;
+                var ipRoles = RoleWeightCatalog.GetLegalIpRoles(pos);
+                var oopRoles = RoleWeightCatalog.GetLegalOopRoles(pos);
+                Assert.NotEmpty(ipRoles);
+                Assert.NotEmpty(oopRoles);
+            }
+
+            var sampleAttrs = new PlayerAttributes();
+            foreach (var ip in Enum.GetValues<FmIpRole>().Where(r => r != FmIpRole.NoRole))
+            {
+                var meta = RoleWeightCatalog.GetIpMeta(ip);
+                Assert.NotNull(meta);
+                Assert.False(string.IsNullOrWhiteSpace(meta.ShortName));
+                Assert.False(string.IsNullOrWhiteSpace(meta.ZhName));
+                double score = meta.ScoreFn(sampleAttrs);
+                Assert.InRange(score, 0.0, 100.0);
+            }
+
+            foreach (var oop in Enum.GetValues<FmOopRole>().Where(r => r != FmOopRole.OPNoRole))
+            {
+                var meta = RoleWeightCatalog.GetOopMeta(oop);
+                Assert.NotNull(meta);
+                Assert.False(string.IsNullOrWhiteSpace(meta.ShortName));
+                Assert.False(string.IsNullOrWhiteSpace(meta.ZhName));
+                double score = meta.ScoreFn(sampleAttrs);
+                Assert.InRange(score, 0.0, 100.0);
+            }
+        }
+
+        [Fact]
+        public void PosFactor_MatchesExactSpecTable_AndForbidsGkOutfieldSwap()
+        {
+            Assert.Equal(1.00, PlayerEvaluator.GetPosFactor(20, false, FmPositionId.ST), 4);
+            Assert.Equal(1.00, PlayerEvaluator.GetPosFactor(18, false, FmPositionId.ST), 4);
+            Assert.Equal(0.95, PlayerEvaluator.GetPosFactor(15, false, FmPositionId.ST), 4);
+            Assert.Equal(0.87, PlayerEvaluator.GetPosFactor(12, false, FmPositionId.ST), 4);
+            Assert.Equal(0.74, PlayerEvaluator.GetPosFactor(9, false, FmPositionId.ST), 4);
+            Assert.Equal(0.58, PlayerEvaluator.GetPosFactor(5, false, FmPositionId.ST), 4);
+            Assert.Equal(0.35, PlayerEvaluator.GetPosFactor(1, false, FmPositionId.ST), 4);
+
+            // Hard forbidden GK <-> Outfield
+            Assert.Equal(0.0, PlayerEvaluator.GetPosFactor(20, true, FmPositionId.ST), 4);
+            Assert.Equal(0.0, PlayerEvaluator.GetPosFactor(20, false, FmPositionId.GK), 4);
+            Assert.Equal(1.00, PlayerEvaluator.GetPosFactor(20, true, FmPositionId.GK), 4);
+        }
+
+        [Fact]
+        public void FootMod_RewardsInvertedRightFootAtAml_AndSameFootWinger()
+        {
+            var rightFootAml = TestSquadFactory.MakePlayer(1, "RightFootAML", 14, FmPositionId.AML, null, leftFoot: 6, rightFoot: 20);
+            var leftFootAml = TestSquadFactory.MakePlayer(2, "LeftFootAML", 14, FmPositionId.AML, null, leftFoot: 20, rightFoot: 6);
+
+            double rfInside = PlayerEvaluator.EvaluateIpRole(rightFootAml, FmPositionId.AML, FmIpRole.InsideForward);
+            double lfInside = PlayerEvaluator.EvaluateIpRole(leftFootAml, FmPositionId.AML, FmIpRole.InsideForward);
+            Assert.True(rfInside > lfInside, $"Expected right-footed AML InsideForward ({rfInside}) > left-footed ({lfInside})");
+
+            double lfWinger = PlayerEvaluator.EvaluateIpRole(leftFootAml, FmPositionId.AML, FmIpRole.Winger);
+            double rfWinger = PlayerEvaluator.EvaluateIpRole(rightFootAml, FmPositionId.AML, FmIpRole.Winger);
+            Assert.True(lfWinger > rfWinger, $"Expected left-footed AML Winger ({lfWinger}) > right-footed ({rfWinger})");
+        }
+
+        [Fact]
+        public void BuildEligiblePool_DeduplicatesPersonUidAcrossFirstTeamAndU21()
+        {
+            var snap = TestSquadFactory.CreateBalancedClub(12, count: 18);
+            var dupU21 = TestSquadFactory.MakePlayer(115, "ST1", 15, FmPositionId.ST, null, tier: SquadTier.ReserveOrU21);
+            snap.Players.Add(dupU21);
+
+            var pool = PlayerEvaluator.BuildEligiblePool(snap, new EvolutionOptions { IncludeYouthAndReserves = true });
+            var matches = pool.Outfielders.Where(p => p.Source.PersonUid == 115).ToList();
+            Assert.Single(matches);
+            Assert.Equal(SquadTier.FirstTeam, matches[0].Source.Tier);
+        }
+
+        [Fact]
+        public void BuildEligiblePool_Enforces28DayCutoff_LoanRules_AndYouthToggle()
+        {
+            var snap = TestSquadFactory.CreateBalancedClub(12, count: 22);
+            var shortInj = TestSquadFactory.MakePlayer(501, "ShortKnock", 14, FmPositionId.MC);
+            shortInj.IsInjured = true;
+            shortInj.InjuryDaysRemaining = 21;
+
+            var longInj = TestSquadFactory.MakePlayer(502, "AclTear", 16, FmPositionId.MC);
+            longInj.IsInjured = true;
+            longInj.InjuryDaysRemaining = 60;
+
+            var loanIn = TestSquadFactory.MakePlayer(503, "LoanInStar", 15, FmPositionId.ST);
+            loanIn.IsLoanedIn = true;
+
+            var loanOut = TestSquadFactory.MakePlayer(504, "LoanedOut", 15, FmPositionId.ST);
+            loanOut.IsLoanedOut = true;
+
+            var trialist = TestSquadFactory.MakePlayer(505, "TrialGuy", 15, FmPositionId.ST);
+            trialist.IsTrialist = true;
+
+            snap.Players.AddRange(new[] { shortInj, longInj, loanIn, loanOut, trialist });
+
+            var withYouth = PlayerEvaluator.BuildEligiblePool(snap, new EvolutionOptions { IncludeYouthAndReserves = true });
+            Assert.Contains(withYouth.Outfielders, p => p.Source.PersonUid == 501);
+            Assert.DoesNotContain(withYouth.Outfielders, p => p.Source.PersonUid == 502);
+            Assert.Contains(withYouth.Outfielders, p => p.Source.PersonUid == 503);
+            Assert.DoesNotContain(withYouth.Outfielders, p => p.Source.PersonUid == 504);
+            Assert.DoesNotContain(withYouth.Outfielders, p => p.Source.PersonUid == 505);
+            Assert.Contains(withYouth.Outfielders, p => p.Source.Tier == SquadTier.YouthU18);
+
+            var noYouth = PlayerEvaluator.BuildEligiblePool(snap, new EvolutionOptions { IncludeYouthAndReserves = false });
+            Assert.DoesNotContain(noYouth.Outfielders, p => p.Source.Tier != SquadTier.FirstTeam);
+        }
+
+        [Fact]
+        public void BuildEligiblePool_CrisisSquadTriggersDeterministicFallback()
+        {
+            var players = new List<SquadPlayer>();
+            // Only 1 GK who has a 45-day injury
+            var injGk = TestSquadFactory.MakePlayer(1, "InjGK", 12, FmPositionId.GK);
+            injGk.IsInjured = true;
+            injGk.InjuryDaysRemaining = 45;
+            players.Add(injGk);
+
+            // 10 healthy outfielders
+            for (int i = 0; i < 10; i++)
+                players.Add(TestSquadFactory.MakePlayer(10 + i, "Fit_" + i, 11, FmPositionId.MC));
+
+            // 2 transfer-listed (priority 1 fallback)
+            for (int i = 0; i < 2; i++)
+            {
+                var tl = TestSquadFactory.MakePlayer(30 + i, "Listed_" + i, 12, FmPositionId.DC);
+                tl.IsTransferListed = true;
+                players.Add(tl);
+            }
+
+            // 3 >28d injured (priority 2 fallback: shortest recovery first -> 35d & 60d before 90d)
+            int[] days = { 90, 35, 60 };
+            for (int i = 0; i < days.Length; i++)
+            {
+                var inj = TestSquadFactory.MakePlayer(40 + i, "LongInj_" + days[i], 13, FmPositionId.ST);
+                inj.IsInjured = true;
+                inj.InjuryDaysRemaining = days[i];
+                players.Add(inj);
+            }
+
+            var snap = new SquadSnapshot { ClubUid = 9, FirstTeamUid = 99, Players = players };
+            var pool = PlayerEvaluator.BuildEligiblePool(snap, new EvolutionOptions());
+
+            Assert.True(pool.UsedFallback);
+            Assert.Single(pool.Goalkeepers);
+            Assert.Equal(1, pool.Goalkeepers[0].Source.PersonUid);
+            Assert.Equal(14, pool.Outfielders.Count);
+            Assert.Contains(pool.Outfielders, p => p.Source.PersonUid == 30);
+            Assert.Contains(pool.Outfielders, p => p.Source.PersonUid == 31);
+            Assert.Contains(pool.Outfielders, p => p.Source.PersonUid == 41); // 35d
+            Assert.Contains(pool.Outfielders, p => p.Source.PersonUid == 42); // 60d
+            Assert.DoesNotContain(pool.Outfielders, p => p.Source.PersonUid == 40); // 90d not needed
+        }
+
+        [Fact]
+        public void EvaluatePlayer_ZeroFamiliarityDoesNotProduceNaN()
+        {
+            var blank = new SquadPlayer
+            {
+                PersonUid = 777,
+                Name = "GreyRegen",
+                Attrs = new PlayerAttributes(),
+                PositionFamiliarity = new int[25] // all 0!
+            };
+            var snap = TestSquadFactory.CreateBalancedClub(10, count: 16);
+            snap.Players.Add(blank);
+
+            var pool = PlayerEvaluator.BuildEligiblePool(snap, new EvolutionOptions());
+            var ev = pool.Outfielders.First(p => p.Source.PersonUid == 777);
+            Assert.False(double.IsNaN(ev.BestScore));
+            Assert.True(ev.BestScore >= 0.0);
+            Assert.NotEqual(FmPositionId.None, ev.BestPosition);
+        }
+    }
+}
