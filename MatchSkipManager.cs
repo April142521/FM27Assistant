@@ -235,20 +235,82 @@ namespace FM27Assistant
 
             if (AutoQuickPickEnabled && Plugin.LiveInterop != null)
             {
-                try
+                // Module E integration: preserve evolved healthy XI and only swap injured/suspended/tired slots!
+                var saved = TacticManager.ActiveSavedState;
+                bool useEvolvedProtection =
+                    TacticManager.PreserveEvolvedXiOnSkip &&
+                    saved != null &&
+                    saved.TeamUid == Plugin.CurrentTeamUid &&
+                    saved.Slots != null &&
+                    saved.Slots.Length >= 11 &&
+                    !SquadReader.IsBusy;
+
+                if (useEvolvedProtection)
                 {
-                    Status = $"({source}) Quick-Picking XI -> Instant Result (No Plan)...";
-                    Plugin.LiveInterop.SendEvent(
-                        (uint)InteropEventIDs.EventFmxQuickPick,
-                        resolvedTactic,
-                        FMProtocol.DynBool(true));
-                    Plugin.Logger?.LogInfo($"[MatchSkip] ({source}) Sent EventFmxQuickPick(true) before Instant Result.");
-                    BindChannelClient.Delay(0.35f, dispatchInstantResult);
+                    Status = $"({source}) Checking fitness to protect Evolved XI...";
+                    bool finished = false;
+                    Action runFallbackQuickPick = () =>
+                    {
+                        if (finished) return;
+                        finished = true;
+                        try
+                        {
+                            Plugin.LiveInterop.SendEvent((uint)InteropEventIDs.EventFmxQuickPick, resolvedTactic, FMProtocol.DynBool(true));
+                            Plugin.Logger?.LogInfo($"[MatchSkip] ({source}) Fallback EventFmxQuickPick(true) before Instant Result.");
+                            BindChannelClient.Delay(0.35f, dispatchInstantResult);
+                        }
+                        catch { dispatchInstantResult(); }
+                    };
+
+                    // Safety timeout so Spacebar skip NEVER hangs even if a binding read stalls
+                    BindChannelClient.Delay(3.5f, runFallbackQuickPick);
+
+                    SquadReader.CaptureMatchdayAvailability(TacticManager.LastSnapshot, TacticManager.IncludeYouthAndReserves, (liveSnap, err) =>
+                    {
+                        if (finished) return;
+                        if (liveSnap == null || !string.IsNullOrEmpty(err))
+                        {
+                            Plugin.Logger?.LogWarning($"[MatchSkip] Matchday availability read failed ({err}), falling back to QuickPick.");
+                            runFallbackQuickPick();
+                            return;
+                        }
+
+                        var res = TacticCore.MatchdayLineupResolver.Resolve(saved, liveSnap, TacticManager.IncludeYouthAndReserves, minConditionPct: 80);
+                        if (!res.Valid)
+                        {
+                            Plugin.Logger?.LogInfo("[MatchSkip] Saved evolved plan not applicable for current squad, falling back to QuickPick.");
+                            runFallbackQuickPick();
+                            return;
+                        }
+
+                        finished = true;
+                        Status = $"({source}) Protected XI ({res.PreservedCount}/11 kept, {res.SwappedCount} subbed) -> Skipping...";
+                        Plugin.Logger?.LogInfo($"[MatchSkip] ({source}) Evolved XI Protection: kept={res.PreservedCount}, swapped={res.SwappedCount}" +
+                            (res.SwapNotes.Count > 0 ? " | " + string.Join("; ", res.SwapNotes) : ""));
+
+                        TacticWriter.ApplyMatchdayLineupOnly(resolvedTactic, res.StarterUids, (ok, msg) =>
+                        {
+                            BindChannelClient.Delay(0.25f, dispatchInstantResult);
+                        });
+                    });
                 }
-                catch (Exception ex)
+                else
                 {
-                    Plugin.Logger?.LogWarning($"[MatchSkip] QuickPick err: {ex.Message}");
-                    dispatchInstantResult();
+                    try
+                    {
+                        Status = $"({source}) Quick-Picking XI -> Instant Result (No Plan)...";
+                        Plugin.LiveInterop.SendEvent(
+                            (uint)InteropEventIDs.EventFmxQuickPick,
+                            resolvedTactic,
+                            FMProtocol.DynBool(true));
+                        Plugin.Logger?.LogInfo($"[MatchSkip] ({source}) Sent EventFmxQuickPick(true) before Instant Result.");
+                        BindChannelClient.Delay(0.35f, dispatchInstantResult);
+                    }
+                    catch (Exception ex)
+                    {
+                        Plugin.Logger?.LogWarning($"[MatchSkip] QuickPick err: {ex.Message}");
+                        dispatchInstantResult();
+                    }
                 }
             }
             else

@@ -43,9 +43,9 @@ namespace FM27Assistant
 
         private bool _posInit = false;
         private bool _loggedGuiErr = false;
-        private int _activeTab = 0; // 0=Training, 1=Core Team, 2=Smart Loan, 3=Match Skip, 4=Spy/Dev
+        private int _activeTab = 0; // 0=Train, 1=Team, 2=Loan, 3=Match, 4=Tactic, 5=Dev
 
-        private Rect _winRect = new Rect(24, 90, 445, 495);
+        private Rect _winRect = new Rect(24, 90, 475, 525);
 
         private void Awake()
         {
@@ -151,6 +151,7 @@ namespace FM27Assistant
             TrainingManager.Tick(now);
             CoreTeamManager.Tick(now);
             LoanManager.Tick(now);
+            TacticManager.Tick(now);
         }
 
         private bool HitButton(Rect r, string label, Color? baseColor = null)
@@ -223,19 +224,21 @@ namespace FM27Assistant
                 GUI.Label(new Rect(x, y, w, 20f), $"Date: {TrainingManager.LatestGameDateStr} | RPC:{BindChannelClient.ActiveCount}");
                 y += 24f;
 
-                // 5 Tabs
-                float tw = (w - 16f) / 5f;
+                // 6 Tabs
+                float tw = (w - 20f) / 6f;
                 DrawTabBtn(new Rect(x, y, tw, 28f), "1.Train", 0);
                 DrawTabBtn(new Rect(x + (tw + 4f), y, tw, 28f), "2.Team", 1);
                 DrawTabBtn(new Rect(x + (tw + 4f) * 2f, y, tw, 28f), "3.Loan", 2);
                 DrawTabBtn(new Rect(x + (tw + 4f) * 3f, y, tw, 28f), "4.Match", 3);
-                DrawTabBtn(new Rect(x + (tw + 4f) * 4f, y, tw, 28f), "5.Dev", 4);
+                DrawTabBtn(new Rect(x + (tw + 4f) * 4f, y, tw, 28f), "5.Tactic", 4);
+                DrawTabBtn(new Rect(x + (tw + 4f) * 5f, y, tw, 28f), "6.Dev", 5);
                 y += 36f;
 
                 if (_activeTab == 0) DrawTrainingTab(x, y, w);
                 else if (_activeTab == 1) DrawCoreTeamTab(x, y, w);
                 else if (_activeTab == 2) DrawLoanTab(x, y, w);
                 else if (_activeTab == 3) DrawMatchSkipTab(x, y, w);
+                else if (_activeTab == 4) DrawTacticTab(x, y, w);
                 else DrawSpyTab(x, y, w);
 
                 if (Event.current != null && Event.current.type == EventType.Repaint)
@@ -466,22 +469,138 @@ namespace FM27Assistant
                 MatchSkipManager.ForceNoMatchPlanEnabled = np;
                 MatchSkipManager.SaveConfig();
             }
-            y += 40f;
+            y += 34f;
+
+            bool prot = HitToggle(new Rect(x, y, w, 28f), TacticManager.PreserveEvolvedXiOnSkip,
+                "Protect Evolved XI on Skip (replace injured/tired only)");
+            if (prot != TacticManager.PreserveEvolvedXiOnSkip)
+            {
+                TacticManager.PreserveEvolvedXiOnSkip = prot;
+                TacticManager.SaveConfig();
+            }
+            y += 38f;
 
             var green = new Color(0.18f, 0.58f, 0.32f, 1f);
             if (HitButton(new Rect(x, y, w, 36f), "SKIP MATCH NOW (No Match Plan) [F5]", green))
             {
                 MatchSkipManager.TriggerInstantResultSkip(null, null, "Button");
             }
-            y += 44f;
+            y += 42f;
 
             bool preMatch = MatchSkipManager.IsOnPreMatchScreen(MatchSkipManager.LiveContinueManager);
-            GUI.Label(new Rect(x, y, w, 22f), $"Pre-Match Screen: {(preMatch ? "DETECTED" : "No")} | Skipped: {MatchSkipManager.MatchesSkippedCount}");
-            y += 24f;
+            string planState = (TacticManager.ActiveSavedState != null && TacticManager.ActiveSavedState.TeamUid == Plugin.CurrentTeamUid)
+                ? "Evolved XI Active" : "Standard QuickPick";
+            GUI.Label(new Rect(x, y, w, 22f), $"Pre-Match: {(preMatch ? "YES" : "No")} | Skipped: {MatchSkipManager.MatchesSkippedCount} | {planState}");
+            y += 22f;
             GUI.Label(new Rect(x, y, w, 22f), $"ContinueMgr: {(MatchSkipManager.LiveContinueManager != null ? "Linked" : "Waiting")} | TacticRef: {(MatchSkipManager.LatestTacticRef != null ? "OK" : "Auto")}");
+            y += 26f;
+
+            GUI.Label(new Rect(x, y, w, 66f), MatchSkipManager.Status);
+        }
+
+        private void DrawTacticTab(float x, float y, float w)
+        {
+            float hw = (w - 8f) * 0.5f;
+            float tw = (w - 12f) / 3f;
+
+            bool asym = HitToggle(new Rect(x, y, hw, 24f), TacticManager.AllowAsymmetric, "Allow Asymmetric");
+            if (asym != TacticManager.AllowAsymmetric) { TacticManager.AllowAsymmetric = asym; TacticManager.SaveConfig(); }
+
+            bool youth = HitToggle(new Rect(x + hw + 8f, y, hw, 24f), TacticManager.IncludeYouthAndReserves, "Youth U21/U18");
+            if (youth != TacticManager.IncludeYouthAndReserves) { TacticManager.IncludeYouthAndReserves = youth; TacticManager.SaveConfig(); }
+            y += 29f;
+
+            bool prot = HitToggle(new Rect(x, y, hw, 24f), TacticManager.PreserveEvolvedXiOnSkip, "Protect XI Skip");
+            if (prot != TacticManager.PreserveEvolvedXiOnSkip) { TacticManager.PreserveEvolvedXiOnSkip = prot; TacticManager.SaveConfig(); }
+
+            if (HitButton(new Rect(x + hw + 8f, y, hw, 24f), $"Target Slot: {TacticManager.TargetTacticSlot} (Click)"))
+            {
+                TacticManager.TargetTacticSlot = (TacticManager.TargetTacticSlot % 3) + 1;
+                TacticManager.SaveConfig();
+            }
             y += 30f;
 
-            GUI.Label(new Rect(x, y, w, 72f), MatchSkipManager.Status);
+            var blue = new Color(0.18f, 0.50f, 0.80f, 1f);
+            float mainW = w - 92f;
+            if (HitButton(new Rect(x, y, mainW, 34f), "EVOLVE BEST TACTICS (Free Dual-Phase)", blue))
+                TacticManager.StartEvolve(reRollSeed: false);
+            if (HitButton(new Rect(x + mainW + 6f, y, 86f, 34f), "Re-Roll"))
+                TacticManager.StartEvolve(reRollSeed: true);
+            y += 40f;
+
+            var res = TacticManager.LastResult;
+            if (res != null && res.TopCandidates != null && res.TopCandidates.Count > 0)
+            {
+                int count = Math.Min(3, res.TopCandidates.Count);
+                for (int i = 0; i < count; i++)
+                {
+                    var c = res.TopCandidates[i];
+                    Color? col = TacticManager.SelectedCandidateIndex == i ? new Color(0.22f, 0.56f, 0.34f, 1f) : (Color?)null;
+                    if (HitButton(new Rect(x + (tw + 6f) * i, y, tw, 26f), $"#{c.Rank} ({c.TotalScore:F1})", col))
+                        TacticManager.SelectedCandidateIndex = i;
+                }
+                y += 32f;
+
+                var sel = TacticManager.GetSelectedCandidate();
+                if (sel != null)
+                {
+                    var ipDef = TacticCore.FormationCatalog.Get(sel.IpFormation);
+                    var oopDef = TacticCore.FormationCatalog.Get(sel.OopFormation);
+                    GUI.Label(new Rect(x, y, w, 20f), $"IP: {ipDef?.DisplayName ?? sel.IpFormation.ToString()}  |  OOP: {oopDef?.DisplayName ?? sel.OopFormation.ToString()}");
+                    y += 20f;
+                    GUI.Label(new Rect(x, y, w, 20f), $"Stars: {sel.StarsOnPitch}/{sel.TotalTrackedStars} | Youth: {sel.YouthPromotedCount} | Fit: {sel.AvgStarterFitPct:F1}% | {sel.Instructions.Mentality}");
+                    y += 20f;
+
+                    string tiLine1 = $"Def: {ShortOpt(sel.Instructions.Get(TacticCore.FmTeamInstruction.DefensiveLine))} / {ShortOpt(sel.Instructions.Get(TacticCore.FmTeamInstruction.PressingTrigger))} / {ShortOpt(sel.Instructions.Get(TacticCore.FmTeamInstruction.DefensiveTransition))}";
+                    string tiLine2 = $"Atk: {ShortOpt(sel.Instructions.Get(TacticCore.FmTeamInstruction.PassingDirectness))} / {ShortOpt(sel.Instructions.Get(TacticCore.FmTeamInstruction.Tempo))} / {ShortOpt(sel.Instructions.Get(TacticCore.FmTeamInstruction.CrossingStyle))}";
+                    GUI.Label(new Rect(x, y, w, 20f), tiLine1);
+                    y += 19f;
+                    GUI.Label(new Rect(x, y, w, 20f), tiLine2);
+                    y += 21f;
+
+                    string diag1 = sel.BenchedStars.Count > 0
+                        ? $"Benched: #{sel.BenchedStars[0].IntrinsicRank} {sel.BenchedStars[0].Name} ({sel.BenchedStars[0].BestScore:F0})"
+                        : "Benched: None (all top stars starting!)";
+                    string diag2 = sel.RecruitmentGaps.Count > 0
+                        ? $"Gap: {sel.RecruitmentGaps[0].ProfileSummary} ({sel.RecruitmentGaps[0].CurrentWeakestScore:F0})"
+                        : "";
+                    GUI.Label(new Rect(x, y, w, 20f), diag1);
+                    y += 19f;
+                    if (!string.IsNullOrEmpty(diag2))
+                    {
+                        GUI.Label(new Rect(x, y, w, 20f), diag2);
+                        y += 21f;
+                    }
+                }
+            }
+            else
+            {
+                GUI.Label(new Rect(x, y, w, 60f), "No evolved tactics yet.\nClick EVOLVE BEST TACTICS to scan First Team + U21/U18\nand synthesize Top 3 winning dual-phase tactics.");
+                y += 140f;
+            }
+
+            float actY = _winRect.y + _winRect.height - 104f;
+            var orange = new Color(0.82f, 0.46f, 0.14f, 1f);
+            if (HitButton(new Rect(x, actY, w - 118f, 34f), $"APPLY TO SLOT {TacticManager.TargetTacticSlot}", orange))
+                TacticManager.ApplySelectedCandidate();
+            if (HitButton(new Rect(x + w - 112f, actY, 112f, 34f), "Export Report"))
+                TacticManager.ExportFullReport(silent: false);
+
+            float stY = _winRect.y + _winRect.height - 64f;
+            string st = SquadReader.IsBusy ? SquadReader.Status : (TacticWriter.IsBusy ? TacticWriter.Status : TacticManager.Status);
+            GUI.Label(new Rect(x, stY, w, 56f), st);
+        }
+
+        private static string ShortOpt(TacticCore.FmTeamInstructionOption opt)
+        {
+            string s = opt.ToString();
+            if (s.EndsWith("None") || s == "None") return "Std";
+            return s
+                .Replace("DefensiveLine", "")
+                .Replace("PressingIntensity", "Press:")
+                .Replace("DefenceTransition", "")
+                .Replace("PassingStyle", "")
+                .Replace("Crosses", "Cross");
         }
 
         private void DrawSpyTab(float x, float y, float w)

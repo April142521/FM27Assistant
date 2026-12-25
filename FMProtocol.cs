@@ -99,9 +99,48 @@ namespace FM27Assistant
         public const uint PropUsingInstantResult = 1345411444;
         public const uint PropTeamSelectionCancelled = 1815177573;
 
+        // Squad / Player Attribute & Status keys (verified from Stage 0 FM27 live dumps)
+        public const uint PropAttrValues = 1112556614;          // 'BPDF' AttributeValues
+        public const uint PropAttrTypeInfo = 1095398731;        // 'AJuK' AttributeTypeInfo
+        public const uint PropAttrMaxValue = 829967672;         // '1xM8' AttributeMaxValue
+        public const uint PropAttrMinValue = 1147566661;        // 'DfzE' AttributeMinValue
+        public const uint PropPosition = 1349481321;            // 'Posi' Position (PositionMask)
+        public const uint PropLeftFootedness = 842276896;       // '24  ' LeftFootedness
+        public const uint PropRightFootedness = 842211360;      // '23  ' RightFootedness
+        public const uint PropInjuryIsActive = 896234295;       // '5ks7' IsActive
+        public const uint PropInjuryDurationDays = 2054384718;  // 'zslN' InjuryDurationDays
+        public const uint PropInjuryReturnDays = 1682534758;    // 'dIqf' InjuryReturnDays
+        public const uint PropStatusFlag = 842298983;           // '24vg' StatusFlag
+        public const uint PropStatusTitleShort = 1850366520;    // 'nJZ8' StatusTitleShort
+        public const uint PropStatusTitleFull = 1328765549;     // 'O3Zm' StatusTitleFull
+        public const uint PropIneligibilityReason = 1264677706; // 'KasJ' IneligibilityReason
+
+        // TeamTactic slot & phase keys (verified from TacticalPositionsCombined)
+        public const uint PropIpPosition = 1835167823;          // 'mbpO' IPPosition
+        public const uint PropIpRole = 1836210208;              // 'mrX ' IPRole
+        public const uint PropOopPosition = 927294289;          // '7EcQ' OOPPosition
+        public const uint PropOopRole = 1668237639;             // 'coIG' OOPRole
+        public const uint PropIsGoalkeeper = 1735158640;        // 'glkp' IsGoalkeeper
+        public const uint PropIsInPossession = 1265792339;      // 'KruS' IsInPossession
+        public const uint PropTeamSelectionIndex = 1414752632;  // 'TSix' TeamSelectionIndex
+        public const uint PropPerson = 1885696627;              // 'pers' Person
+        public const uint PropPlayer = 1886157170;              // 'plyr' Player
+
         public static TypedValue DynInt(int v)
         {
             var dn = DynamicNumber.Create(v);
+            return TypedValue.CreateValueType(dn);
+        }
+
+        public static TypedValue DynUInt(uint v)
+        {
+            var dn = DynamicNumber.Create<uint>(v);
+            return TypedValue.CreateValueType(dn);
+        }
+
+        public static TypedValue DynULong(ulong v)
+        {
+            var dn = DynamicNumber.Create<ulong>(v);
             return TypedValue.CreateValueType(dn);
         }
 
@@ -118,6 +157,24 @@ namespace FM27Assistant
             pairs.Add(new InteropReference.Pair(KeyGuid, sessionGuid));
             pairs.Add(new InteropReference.Pair(KeyDref, personUid));
             return new PersonReference(pairs);
+        }
+
+        public static ClubReference BuildClubRef(int sessionGuid, int clubUid)
+        {
+            var pairs = new Il2CppSystem.Collections.Generic.List<InteropReference.Pair>();
+            pairs.Add(new InteropReference.Pair(KeyRefType, RefTypePerson)); // DB record refType=28
+            pairs.Add(new InteropReference.Pair(KeyGuid, sessionGuid));
+            pairs.Add(new InteropReference.Pair(KeyDref, clubUid));
+            return new ClubReference(pairs);
+        }
+
+        public static TeamReference BuildTeamRef(int sessionGuid, int teamUid)
+        {
+            var pairs = new Il2CppSystem.Collections.Generic.List<InteropReference.Pair>();
+            pairs.Add(new InteropReference.Pair(KeyRefType, RefTypePerson)); // DB record refType=28
+            pairs.Add(new InteropReference.Pair(KeyGuid, sessionGuid));
+            pairs.Add(new InteropReference.Pair(KeyDref, teamUid));
+            return new TeamReference(pairs);
         }
 
         public static CalendarReference BuildCalendarRef(int sessionGuid, int humanUid, int teamUid, int subIndex = 1)
@@ -302,6 +359,30 @@ namespace FM27Assistant
             return s.Replace("\u200B", "").Trim();
         }
 
+        /// <summary>
+        /// Strips FM27's encoded entity-link base64 prefix token (e.g. "BAAAACAx...= 梅瑟镇")
+        /// and zero-width spaces to recover the clean display name.
+        /// </summary>
+        public static string CleanDisplayName(string raw)
+        {
+            string s = CleanText(raw);
+            if (string.IsNullOrEmpty(s)) return "";
+            int sp = s.IndexOf(' ');
+            if (sp >= 24 && sp < s.Length - 1)
+            {
+                bool looksBase64 = true;
+                for (int i = 0; i < sp; i++)
+                {
+                    char c = s[i];
+                    bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/' || c == '=';
+                    if (!ok) { looksBase64 = false; break; }
+                }
+                if (looksBase64)
+                    return s.Substring(sp + 1).Trim();
+            }
+            return s;
+        }
+
         public static string DescribeRecord(SI.Core.Record rec, string typeName, int depth)
         {
             var sb = new StringBuilder();
@@ -417,8 +498,74 @@ namespace FM27Assistant
             if (tv == null || tv.IsNull) return false;
             try { if (tv.TryGet<int>(out int iv)) { result = iv; return true; } } catch { }
             try { if (tv.TryGet<DynamicNumber>(out var dn)) { result = (int)dn; return true; } } catch { }
-            try { if (int.TryParse(tv.AsString(), out int parsed)) { result = parsed; return true; } } catch { }
+            try { if (int.TryParse(CleanText(tv.AsString()), out int parsed)) { result = parsed; return true; } } catch { }
             return false;
+        }
+
+        public static bool TryExtractULong(TypedValue tv, out ulong result)
+        {
+            result = 0;
+            if (tv == null || tv.IsNull) return false;
+            try { if (tv.TryGet<ulong>(out ulong uv)) { result = uv; return true; } } catch { }
+            try { if (tv.TryGet<long>(out long lv) && lv >= 0) { result = (ulong)lv; return true; } } catch { }
+            try { if (tv.TryGet<DynamicNumber>(out var dn)) { result = (ulong)dn; return true; } } catch { }
+            try { if (ulong.TryParse(CleanText(tv.AsString()), out ulong parsed)) { result = parsed; return true; } } catch { }
+            return false;
+        }
+
+        public static bool TryExtractBool(TypedValue tv, out bool result)
+        {
+            result = false;
+            if (tv == null || tv.IsNull) return false;
+            try { if (tv.TryGet<bool>(out bool bv)) { result = bv; return true; } } catch { }
+            try { if (bool.TryParse(CleanText(tv.AsString()), out bool parsed)) { result = parsed; return true; } } catch { }
+            return false;
+        }
+
+        public static string TryExtractString(TypedValue tv)
+        {
+            if (tv == null || tv.IsNull) return "";
+            try { return CleanText(tv.AsString()); }
+            catch { return ""; }
+        }
+
+        /// <summary>
+        /// Introspects FM27's live TeamTacticReference properties and required ContextIDs to disk.
+        /// Eliminates guesswork for contextualized tactic writes (PositionRole, Formation, TeamInstructions).
+        /// </summary>
+        public static void DumpTeamTacticSchema(string outputPath)
+        {
+            try
+            {
+                var sb = new StringBuilder();
+                sb.AppendLine($"=== FM27 TeamTacticReference Live Schema ({System.DateTime.Now:yyyy-MM-dd HH:mm:ss}) ===");
+                var props = new Il2CppSystem.Collections.Generic.List<PropertyID>();
+                TeamTacticReference.GetPropertiesInternal(props);
+                sb.AppendLine($"Total properties: {props.Count}");
+
+                for (int i = 0; i < props.Count; i++)
+                {
+                    var p = props[i];
+                    var kind = TeamTacticReference.GetPropertyTypeInternal(p.ID);
+                    var ctxs = new Il2CppSystem.Collections.Generic.List<ContextID>();
+                    TeamTacticReference.GetContextsInternal(p.ID, ctxs);
+
+                    var ctxNames = new List<string>();
+                    for (int c = 0; c < ctxs.Count; c++)
+                        ctxNames.Add(ctxs[c].ToString());
+
+                    string typeName = kind.Type != null ? kind.Type.Name : kind.Reference.ToString();
+                    string ctxStr = ctxNames.Count > 0 ? $" | Contexts=[{string.Join(", ", ctxNames)}]" : "";
+                    sb.AppendLine($"  {p} (id={p.ID}) | Kind={kind.Kind} List={kind.IsList} Type={typeName}{ctxStr}");
+                }
+
+                System.IO.File.WriteAllText(outputPath, sb.ToString(), Encoding.UTF8);
+                Plugin.Logger?.LogInfo($"[FMProtocol] Dumped TeamTactic schema ({props.Count} props) -> {outputPath}");
+            }
+            catch (Exception ex)
+            {
+                Plugin.Logger?.LogWarning($"[FMProtocol] DumpTeamTacticSchema err: {ex.Message}");
+            }
         }
 
         public static bool TryExtractGameDate(TypedValue tv, out GameDate gd)

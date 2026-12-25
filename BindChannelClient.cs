@@ -178,6 +178,16 @@ namespace FM27Assistant
 
         public static void ReadProp(InteropReference target, string propName, Action<TypedValue> onDone, float timeoutSec = 2.0f)
         {
+            ReadPropWithContext(target, propName, null, onDone, timeoutSec);
+        }
+
+        public static void ReadPropWithContext(
+            InteropReference target,
+            string propName,
+            Dictionary<string, TypedValue> contexts,
+            Action<TypedValue> onDone,
+            float timeoutSec = 2.0f)
+        {
             if (Plugin.LiveBindings == null || target == null || string.IsNullOrEmpty(propName))
             {
                 onDone?.Invoke(null);
@@ -186,7 +196,7 @@ namespace FM27Assistant
 
             try
             {
-                var op = CreateBoundOp(target, propName, false, null, onDone, null, timeoutSec);
+                var op = CreateBoundOp(target, propName, contexts, false, null, onDone, null, timeoutSec);
                 if (op != null) ActiveOps.Add(op);
                 else onDone?.Invoke(null);
             }
@@ -199,10 +209,21 @@ namespace FM27Assistant
 
         public static void WriteProp(InteropReference target, string propName, TypedValue newValue, Action onDone = null, float timeoutSec = 3.0f)
         {
-            WritePropDiag(target, propName, newValue, _ => onDone?.Invoke(), timeoutSec);
+            WritePropWithContextDiag(target, propName, null, newValue, _ => onDone?.Invoke(), timeoutSec);
         }
 
         public static void WritePropDiag(InteropReference target, string propName, TypedValue newValue, Action<string> onDone = null, float timeoutSec = 3.0f)
+        {
+            WritePropWithContextDiag(target, propName, null, newValue, onDone, timeoutSec);
+        }
+
+        public static void WritePropWithContextDiag(
+            InteropReference target,
+            string propName,
+            Dictionary<string, TypedValue> contexts,
+            TypedValue newValue,
+            Action<string> onDone = null,
+            float timeoutSec = 3.0f)
         {
             if (Plugin.LiveBindings == null || target == null || string.IsNullOrEmpty(propName))
             {
@@ -212,7 +233,7 @@ namespace FM27Assistant
 
             try
             {
-                var op = CreateBoundOp(target, propName, true, newValue, null, onDone, timeoutSec);
+                var op = CreateBoundOp(target, propName, contexts, true, newValue, null, onDone, timeoutSec);
                 if (op != null) ActiveOps.Add(op);
                 else onDone?.Invoke("skip(create-failed)");
             }
@@ -226,6 +247,7 @@ namespace FM27Assistant
         private static PendingOp CreateBoundOp(
             InteropReference target,
             string propName,
+            Dictionary<string, TypedValue> contexts,
             bool isWrite,
             TypedValue writeValue,
             Action<TypedValue> onReadDone,
@@ -239,6 +261,18 @@ namespace FM27Assistant
             Il2CppSystem.ReadOnlySpan<char> rootSpan = rootBp;
             var rootKey = bindings.Create(ref rootSpan, Bindings.NodeFlags.None);
             bindings.Set(ref rootKey, FMProtocol.DynInteropRef(target), Bindings.SetFlags.Default);
+
+            if (contexts != null)
+            {
+                foreach (var kv in contexts)
+                {
+                    if (string.IsNullOrEmpty(kv.Key)) continue;
+                    var ctxBp = new BindingPath(kv.Key);
+                    Il2CppSystem.ReadOnlySpan<char> ctxSpan = ctxBp;
+                    var ctxKey = bindings.Create(ref rootKey, ref ctxSpan, Bindings.NodeFlags.None);
+                    bindings.Set(ref ctxKey, kv.Value, Bindings.SetFlags.Default);
+                }
+            }
 
             var propBp = new BindingPath(propName);
             Il2CppSystem.ReadOnlySpan<char> propSpan = propBp;

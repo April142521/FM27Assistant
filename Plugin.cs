@@ -22,7 +22,7 @@ namespace FM27Assistant
     {
         public const string PluginGuid = "com.april142521.fm27assistant";
         public const string PluginName = "FM27 Assistant";
-        public const string PluginVersion = "0.5.0";
+        public const string PluginVersion = "0.6.0";
 
         internal static ManualLogSource Logger;
         internal static GameInteropSubsystem LiveInterop;
@@ -71,6 +71,8 @@ namespace FM27Assistant
             CoreTeamManager.LoadRoster();
             LoanManager.LoadConfig();
             MatchSkipManager.LoadConfig();
+            TacticManager.LoadConfig();
+            TacticManager.LoadSavedPlan();
 
             try
             {
