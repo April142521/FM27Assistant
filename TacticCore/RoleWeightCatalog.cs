@@ -469,11 +469,11 @@ namespace FM27Assistant.TacticCore
             var cbOuter = new[] { FmIpRole.CentreBack, FmIpRole.BallPlayingCentreBack, FmIpRole.NoNonsenseCentreBack, FmIpRole.WideCentreBack, FmIpRole.OverlappingCentreBack };
             var cbCenter = new[] { FmIpRole.CentreBack, FmIpRole.BallPlayingCentreBack, FmIpRole.NoNonsenseCentreBack, FmIpRole.AdvancedCentreBack };
             var wb = new[] { FmIpRole.WingBack, FmIpRole.AdvancedWingBack, FmIpRole.InsideWingBack, FmIpRole.PlaymakingWingBack, FmIpRole.FullBack };
-            var dmCenter = new[] { FmIpRole.DefensiveMidfielder, FmIpRole.Anchor, FmIpRole.HalfBack, FmIpRole.DeepLyingPlaymaker, FmIpRole.BallWinningMidfielder, FmIpRole.Regista };
-            var dmSide = new[] { FmIpRole.DefensiveMidfielder, FmIpRole.Anchor, FmIpRole.DeepLyingPlaymaker, FmIpRole.BallWinningMidfielder, FmIpRole.Regista, FmIpRole.SegundoVolante };
+            var dmCenter = new[] { FmIpRole.DefensiveMidfielder, FmIpRole.HalfBack, FmIpRole.DeepLyingPlaymaker, FmIpRole.Regista };
+            var dmSide = new[] { FmIpRole.DefensiveMidfielder, FmIpRole.DeepLyingPlaymaker, FmIpRole.Regista, FmIpRole.SegundoVolante };
             var wm = new[] { FmIpRole.WideMidfielder, FmIpRole.Winger, FmIpRole.InsideWinger, FmIpRole.PlaymakingWinger, FmIpRole.WideCentralMidfielder };
-            var cmCenter = new[] { FmIpRole.CentralMidfielder, FmIpRole.DeepLyingPlaymaker, FmIpRole.BoxToBoxMidfielder, FmIpRole.BoxToBoxPlaymaker, FmIpRole.BallWinningMidfielder, FmIpRole.MidfieldPlaymaker, FmIpRole.AdvancedPlaymaker };
-            var cmSide = new[] { FmIpRole.CentralMidfielder, FmIpRole.DeepLyingPlaymaker, FmIpRole.BoxToBoxMidfielder, FmIpRole.BoxToBoxPlaymaker, FmIpRole.BallWinningMidfielder, FmIpRole.MidfieldPlaymaker, FmIpRole.AdvancedPlaymaker, FmIpRole.Mezzala, FmIpRole.ChannelMidfielder };
+            var cmCenter = new[] { FmIpRole.CentralMidfielder, FmIpRole.DeepLyingPlaymaker, FmIpRole.BoxToBoxMidfielder, FmIpRole.BoxToBoxPlaymaker, FmIpRole.MidfieldPlaymaker, FmIpRole.AdvancedPlaymaker };
+            var cmSide = new[] { FmIpRole.CentralMidfielder, FmIpRole.DeepLyingPlaymaker, FmIpRole.BoxToBoxMidfielder, FmIpRole.BoxToBoxPlaymaker, FmIpRole.MidfieldPlaymaker, FmIpRole.AdvancedPlaymaker, FmIpRole.Mezzala, FmIpRole.ChannelMidfielder };
             var amWide = new[] { FmIpRole.Winger, FmIpRole.InsideWinger, FmIpRole.InsideForward, FmIpRole.WideForward, FmIpRole.PlaymakingWinger, FmIpRole.WideTargetForward, FmIpRole.AdvancedPlaymaker, FmIpRole.FreeRole };
             var amCenter = new[] { FmIpRole.AttackingMidfielder, FmIpRole.AdvancedPlaymaker, FmIpRole.SecondStriker, FmIpRole.Enganche, FmIpRole.FreeRole, FmIpRole.ChannelMidfielder };
             var st = new[] { FmIpRole.CentreForward, FmIpRole.CompleteForward, FmIpRole.DeepLyingForward, FmIpRole.TargetForward, FmIpRole.Poacher, FmIpRole.ChannelForward, FmIpRole.FalseNine };

@@ -187,5 +187,57 @@ namespace FM27Assistant.TacticCore.Tests
             Assert.True(ev.BestScore >= 0.0);
             Assert.NotEqual(FmPositionId.None, ev.BestPosition);
         }
+
+        [Fact]
+        public void LegalIpRoles_ExcludeRetiredFm27DefensiveIpRoles()
+        {
+            var retired = new[]
+            {
+                FmIpRole.Anchor,
+                FmIpRole.BallWinningMidfielder,
+                FmIpRole.DefensiveWinger
+            };
+
+            for (int i = 1; i <= 24; i++)
+            {
+                var pos = (FmPositionId)i;
+                var legal = RoleWeightCatalog.GetLegalIpRoles(pos);
+                foreach (var r in retired)
+                {
+                    Assert.DoesNotContain(r, legal);
+                }
+            }
+        }
+
+        [Fact]
+        public void ApplyAttributeById_MapsGoalkeeperZeroOneTwoAndOutfieldIdsAccurately()
+        {
+            var attrs = new PlayerAttributes();
+            Assert.True(PlayerEvaluator.ApplyAttributeById(attrs, 0, 17, "Aerial Reach", true));
+            Assert.True(PlayerEvaluator.ApplyAttributeById(attrs, 1, 16, "Command of Area", true));
+            Assert.True(PlayerEvaluator.ApplyAttributeById(attrs, 2, 15, "Communication", true));
+            Assert.True(PlayerEvaluator.ApplyAttributeById(attrs, 3, 4, "Eccentricity", true));
+            Assert.True(PlayerEvaluator.ApplyAttributeById(attrs, 4, 18, "Handling", true));
+            Assert.True(PlayerEvaluator.ApplyAttributeById(attrs, 6, 19, "Reflexes", true));
+            Assert.True(PlayerEvaluator.ApplyAttributeById(attrs, 10, 14, "One on Ones", true));
+            Assert.True(PlayerEvaluator.ApplyAttributeById(attrs, 18, 13, "Passing", true));
+            Assert.True(PlayerEvaluator.ApplyAttributeById(attrs, 23, 12, "First Touch", true));
+            Assert.True(PlayerEvaluator.ApplyAttributeById(attrs, 39, 11, "Acceleration", false));
+            Assert.True(PlayerEvaluator.ApplyAttributeById(attrs, 46, 20, "Natural Fitness", false));
+
+            Assert.Equal(17, attrs.AerialReach);
+            Assert.Equal(16, attrs.CommandOfArea);
+            Assert.Equal(15, attrs.Communication);
+            Assert.Equal(4, attrs.Eccentricity);
+            Assert.Equal(18, attrs.Handling);
+            Assert.Equal(19, attrs.Reflexes);
+            Assert.Equal(14, attrs.OneOnOnes);
+            Assert.Equal(13, attrs.Passing);
+            Assert.Equal(13, attrs.GkPassing);
+            Assert.Equal(12, attrs.FirstTouch);
+            Assert.Equal(12, attrs.GkFirstTouch);
+            Assert.Equal(11, attrs.Acceleration);
+            Assert.Equal(20, attrs.NaturalFitness);
+        }
     }
 }

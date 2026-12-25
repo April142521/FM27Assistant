@@ -126,6 +126,13 @@ namespace FM27Assistant
         public const uint PropPerson = 1885696627;              // 'pers' Person
         public const uint PropPlayer = 1886157170;              // 'plyr' Player
 
+        // EventFmxSwapPlayers (21) drag/drop record keys (verified from live FM27 Tactics dropdown capture)
+        public const uint PropDragData = 929121399;             // '7aDw' DragData
+        public const uint PropDropData = 944851554;             // '8QJb' DropData
+        public const uint PropDragDropExtraData1 = 1769491558;  // 'ixLf' DragDropExtraData1 (InPossession bool)
+        public const uint PropDragDropExtraData2 = 857762170;   // '3 iz' DragDropExtraData2 (TeamSelectionIndex int)
+        public const uint PropDragDropExtraData3 = 877999731;   // '4U6s' DragDropExtraData3 (bool false)
+
         public static TypedValue DynInt(int v)
         {
             var dn = DynamicNumber.Create(v);
@@ -147,8 +154,38 @@ namespace FM27Assistant
         public static TypedValue DynBool(bool v) => TypedValue.Create(v);
         public static TypedValue DynStr(string s) => TypedValue.Create(s ?? "");
         public static TypedValue DynRef(DynamicReference dr) => TypedValue.Create(dr);
+        public static TypedValue DynRecord(SI.Core.Record rec) => TypedValue.Create(rec);
         public static TypedValue DynGameDate(GameDate gd) => TypedValue.CreateValueType(gd);
         public static TypedValue DynInteropRef(InteropReference r) => TypedValue.Create(r);
+
+        /// <summary>
+        /// Builds the exact nested SI.Core.Record payload for EventFmxSwapPlayers (21)
+        /// captured when selecting a player into a Starting XI slot from FM27's Tactics dropdown.
+        /// </summary>
+        public static TypedValue BuildSwapPlayerIntoSlotPayload(
+            PersonReference personRef,
+            int currentPlayerTsIdx,
+            uint targetIpPosMask,
+            int targetLiveSlotIdx,
+            bool includeNegativeSourceIdx = false)
+        {
+            var drag = new SI.Core.Record();
+            drag[PropDragData] = DynInteropRef(personRef);
+            drag[PropDragDropExtraData1] = DynBool(true);
+            drag[PropDragDropExtraData3] = DynBool(false);
+            if (currentPlayerTsIdx >= 0 || includeNegativeSourceIdx)
+                drag[PropDragDropExtraData2] = DynInt(currentPlayerTsIdx);
+
+            var drop = new SI.Core.Record();
+            drop[PropDropData] = DynUInt(targetIpPosMask);
+            drop[PropDragDropExtraData1] = DynBool(true);
+            drop[PropDragDropExtraData2] = DynInt(targetLiveSlotIdx);
+
+            var root = new SI.Core.Record();
+            root[PropDragData] = DynRecord(drag);
+            root[PropDropData] = DynRecord(drop);
+            return DynRecord(root);
+        }
 
         public static PersonReference BuildPersonRef(int sessionGuid, int personUid)
         {

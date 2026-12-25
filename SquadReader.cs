@@ -634,78 +634,8 @@ namespace FM27Assistant
 
         private static void AssignAttributeById(PlayerAttributes a, int id, int val, string name, bool isGkList)
         {
-            switch (id)
-            {
-                // Goalkeeping (1..10)
-                case 1: a.AerialReach = val; return;
-                case 2: a.CommandOfArea = val; return;
-                case 3: a.Eccentricity = val; return;
-                case 4: a.Handling = val; return;
-                case 5: a.Kicking = val; return;
-                case 6: a.Reflexes = val; return;
-                case 7: a.RushingOut = val; return;
-                case 8: a.Punching = val; return;
-                case 9: a.Throwing = val; return;
-                case 10: a.OneOnOnes = val; return;
-
-                // Technical (11..24)
-                case 11: a.Crossing = val; return;
-                case 12: a.Dribbling = val; return;
-                case 13: a.Finishing = val; return;
-                case 14: a.Heading = val; return;
-                case 15: a.LongShots = val; return;
-                case 16: a.LongThrows = val; return;
-                case 17: a.Marking = val; return;
-                case 18:
-                    a.Passing = val;
-                    if (isGkList) a.GkPassing = val;
-                    return;
-                case 19: a.PenaltyTaking = val; return;
-                case 20: a.FreeKickTaking = val; return;
-                case 21: a.Tackling = val; return;
-                case 22: a.Technique = val; return;
-                case 23:
-                    a.FirstTouch = val;
-                    if (isGkList) a.GkFirstTouch = val;
-                    return;
-                case 24: a.Corners = val; return;
-
-                // Mental (25..38)
-                case 25: a.Aggression = val; return;
-                case 26: a.Anticipation = val; return;
-                case 27: a.Bravery = val; return;
-                case 28: a.Vision = val; return;
-                case 29: a.Decisions = val; return;
-                case 30: a.Determination = val; return;
-                case 31: a.Flair = val; return;
-                case 32: a.Leadership = val; return;
-                case 33: a.OffTheBall = val; return;
-                case 34: a.Positioning = val; return;
-                case 35: a.Teamwork = val; return;
-                case 36: a.WorkRate = val; return;
-                case 37: a.Composure = val; return;
-                case 38: a.Concentration = val; return;
-
-                // Physical (39..46)
-                case 39: a.Acceleration = val; return;
-                case 40: a.Agility = val; return;
-                case 41: a.Balance = val; return;
-                case 42: a.Pace = val; return;
-                case 43: a.Stamina = val; return;
-                case 44: a.Strength = val; return;
-                case 45: a.JumpingReach = val; return;
-                case 46: a.NaturalFitness = val; return;
-            }
-
-            // Fallback for Communication / any extra GK attribute ID > 46
-            string low = (name ?? "").ToLowerInvariant();
-            if (low.Contains("交流") || low.Contains("沟通") || low.Contains("communicat"))
-            {
-                a.Communication = val;
+            if (PlayerEvaluator.ApplyAttributeById(a, id, val, name, isGkList))
                 return;
-            }
-            if (low.Contains("预判") || low.Contains("anticipat")) { a.Anticipation = val; return; }
-            if (low.Contains("镇定") || low.Contains("composur")) { a.Composure = val; return; }
 
             if (LoggedUnknownAttrIds.Add(id))
             {

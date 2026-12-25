@@ -318,5 +318,91 @@ namespace FM27Assistant.TacticCore
             ev.BestPosition = bestPos;
             return ev;
         }
+
+        /// <summary>
+        /// Maps FM27's language-independent AttributeTypeInfo.ID (0..46) onto PlayerAttributes.
+        /// Verified directly from live FM27 AttributesGoalkeeping / Technical / Mental / Physical dumps.
+        /// Returns true if the attribute ID (or localized fallback name) was recognized.
+        /// </summary>
+        public static bool ApplyAttributeById(PlayerAttributes a, int id, int val, string name, bool isGkList)
+        {
+            if (a == null) return false;
+            int clamped = val < 1 ? 1 : (val > 20 ? 20 : val);
+            switch (id)
+            {
+                // Goalkeeping (0..10)
+                case 0: a.AerialReach = clamped; return true;
+                case 1: a.CommandOfArea = clamped; return true;
+                case 2: a.Communication = clamped; return true;
+                case 3: a.Eccentricity = clamped; return true;
+                case 4: a.Handling = clamped; return true;
+                case 5: a.Kicking = clamped; return true;
+                case 6: a.Reflexes = clamped; return true;
+                case 7: a.RushingOut = clamped; return true;
+                case 8: a.Punching = clamped; return true;
+                case 9: a.Throwing = clamped; return true;
+                case 10: a.OneOnOnes = clamped; return true;
+
+                // Technical (11..24)
+                case 11: a.Crossing = clamped; return true;
+                case 12: a.Dribbling = clamped; return true;
+                case 13: a.Finishing = clamped; return true;
+                case 14: a.Heading = clamped; return true;
+                case 15: a.LongShots = clamped; return true;
+                case 16: a.LongThrows = clamped; return true;
+                case 17: a.Marking = clamped; return true;
+                case 18:
+                    a.Passing = clamped;
+                    if (isGkList) a.GkPassing = clamped;
+                    return true;
+                case 19: a.PenaltyTaking = clamped; return true;
+                case 20: a.FreeKickTaking = clamped; return true;
+                case 21: a.Tackling = clamped; return true;
+                case 22: a.Technique = clamped; return true;
+                case 23:
+                    a.FirstTouch = clamped;
+                    if (isGkList) a.GkFirstTouch = clamped;
+                    return true;
+                case 24: a.Corners = clamped; return true;
+
+                // Mental (25..38)
+                case 25: a.Aggression = clamped; return true;
+                case 26: a.Anticipation = clamped; return true;
+                case 27: a.Bravery = clamped; return true;
+                case 28: a.Vision = clamped; return true;
+                case 29: a.Decisions = clamped; return true;
+                case 30: a.Determination = clamped; return true;
+                case 31: a.Flair = clamped; return true;
+                case 32: a.Leadership = clamped; return true;
+                case 33: a.OffTheBall = clamped; return true;
+                case 34: a.Positioning = clamped; return true;
+                case 35: a.Teamwork = clamped; return true;
+                case 36: a.WorkRate = clamped; return true;
+                case 37: a.Composure = clamped; return true;
+                case 38: a.Concentration = clamped; return true;
+
+                // Physical (39..46)
+                case 39: a.Acceleration = clamped; return true;
+                case 40: a.Agility = clamped; return true;
+                case 41: a.Balance = clamped; return true;
+                case 42: a.Pace = clamped; return true;
+                case 43: a.Stamina = clamped; return true;
+                case 44: a.Strength = clamped; return true;
+                case 45: a.JumpingReach = clamped; return true;
+                case 46: a.NaturalFitness = clamped; return true;
+            }
+
+            string low = (name ?? "").ToLowerInvariant();
+            if (low.Contains("交流") || low.Contains("沟通") || low.Contains("指挥防守") || low.Contains("communicat"))
+            {
+                a.Communication = clamped;
+                return true;
+            }
+            if (low.Contains("制空") || low.Contains("aerial")) { a.AerialReach = clamped; return true; }
+            if (low.Contains("拦截传中") || low.Contains("command")) { a.CommandOfArea = clamped; return true; }
+            if (low.Contains("预判") || low.Contains("anticipat")) { a.Anticipation = clamped; return true; }
+            if (low.Contains("镇定") || low.Contains("composur")) { a.Composure = clamped; return true; }
+            return false;
+        }
     }
 }
