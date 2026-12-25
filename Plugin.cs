@@ -236,16 +236,27 @@ namespace FM27Assistant
                 sb.AppendLine();
 
                 int dumped = 0;
+                int limit = tag == "tactic" ? 2000 : 800;
                 foreach (var kv in OpenChannelMap)
                 {
                     var ci = kv.Value;
                     string lower = (ci.RefName + " " + ci.PropertyStr).ToLowerInvariant();
                     bool interesting = tag == "all" ||
-                        lower.Contains("train") || lower.Contains("sched") || lower.Contains("calendar") ||
-                        lower.Contains("editor") || lower.Contains("ige") || lower.Contains("move") ||
-                        lower.Contains("offer") || lower.Contains("loan") || lower.Contains("transfer") ||
-                        lower.Contains("staff") || lower.Contains("contract") || lower.Contains("favour") ||
-                        lower.Contains("relat") || lower.Contains("job") || lower.Contains("game");
+                        (tag == "tactic" && (
+                            lower.Contains("squad") || lower.Contains("player") || lower.Contains("person") ||
+                            lower.Contains("attr") || lower.Contains("pos") || lower.Contains("foot") ||
+                            lower.Contains("tactic") || lower.Contains("form") || lower.Contains("role") ||
+                            lower.Contains("inst") || lower.Contains("mental") || lower.Contains("team") ||
+                            lower.Contains("club") || lower.Contains("inj") || lower.Contains("susp") ||
+                            lower.Contains("cond") || lower.Contains("fit") || lower.Contains("fatig") ||
+                            lower.Contains("select") || lower.Contains("pitch") || lower.Contains("lineup") ||
+                            lower.Contains("phase") || lower.Contains("game"))) ||
+                        (tag != "tactic" && (
+                            lower.Contains("train") || lower.Contains("sched") || lower.Contains("calendar") ||
+                            lower.Contains("editor") || lower.Contains("ige") || lower.Contains("move") ||
+                            lower.Contains("offer") || lower.Contains("loan") || lower.Contains("transfer") ||
+                            lower.Contains("staff") || lower.Contains("contract") || lower.Contains("favour") ||
+                            lower.Contains("relat") || lower.Contains("job") || lower.Contains("game")));
 
                     if (!interesting) continue;
 
@@ -267,7 +278,7 @@ namespace FM27Assistant
                     }
 
                     sb.AppendLine($"[{dumped}] {ci.RefName} [pid={ci.PersistentId}] :: {ci.PropertyStr} ({ci.PropertyId}) => {valText}");
-                    if (++dumped >= 800) break;
+                    if (++dumped >= limit) break;
                 }
 
                 string file = Path.Combine(LogDir, $"live_dump_{tag}_{System.DateTime.Now:HHmmss}.txt");

@@ -499,10 +499,10 @@ namespace FM27Assistant
                 Plugin.ToggleRecording();
             y += 38f;
 
-            if (HitButton(new Rect(x, y, hw, 30f), "Dump: IGE Screen"))
+            if (HitButton(new Rect(x, y, hw, 30f), "Dump: Squad/Tactic"))
             {
-                Plugin.WriteSpyLine(">>> MARK + DUMP: IGE <<<");
-                Plugin.DumpLiveState("ige");
+                Plugin.WriteSpyLine(">>> MARK + DUMP: SQUAD/TACTIC <<<");
+                Plugin.DumpLiveState("tactic");
             }
             if (HitButton(new Rect(x + hw + 8f, y, hw, 30f), "Dump: Loan/Offer"))
             {
@@ -510,6 +510,10 @@ namespace FM27Assistant
                 Plugin.DumpLiveState("loan");
             }
             y += 36f;
+
+            bool logOpen = HitToggle(new Rect(x, y, w, 26f), Plugin.LogOpenChannels, "Log OpenChannels (enable for protocol capture)");
+            if (logOpen != Plugin.LogOpenChannels) Plugin.LogOpenChannels = logOpen;
+            y += 32f;
 
             if (HitButton(new Rect(x, y, hw, 30f), "Dump All Ch (F10)"))
                 Plugin.DumpLiveState("all");
