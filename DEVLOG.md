@@ -16,7 +16,7 @@
 - **2026-12-30 | v0.8.2 修复首发跨槽互换导致的有球/无球错位与跳赛兜底洗阵容**
   - **现象**：`APPLY TO SLOT 1` 后中前场 4 名球员有球/无球角色交叉错位（合并阵型图标歪斜）；按空格跳赛时 `Protect XI` 体检超时回退 `EventFmxQuickPick(true)` 把演化首发全部洗掉。
   - **根因**：① 直接对首发槽位（`0..10`）间发送 `EventFmxSwapPlayers(InPossession=true)` 会触发 FM27 双阶段跨位错配；② `MatchSkipManager` 超时兜底误调全队重排 `EventFmxQuickPick` 且 80% 体力门槛在一周双赛过于严苛。
-  - **解法**：`TacticWriter` 在检测到目标首发位于另一首发槽位时，先以一线队场下替补顶出原槽位再落位；`MatchSkipManager` 开启 `Protect XI` 时兜底改发 `EventFmxQuickPickUnpickedOnly`、放宽体检超时并将赛前体力轮换线下调至 65%；实机日志验证 `Evicted ... to preserve IP/OOP pairing` 与 `Evolved XI Protection (kept=9, swapped=2)` 零错位零洗阵容通过。
+  - **解法**：`TacticWriter` 在检测到目标首发位于另一首发槽位时，先以一线队场下替补顶出原槽位再落位；`MatchSkipManager` 开启 `Protect XI` 时兜底改发 `EventFmxQuickPickUnpickedOnly` 并放宽体检超时（比赛日体力轮换线保持 80%）；实机日志验证 `Evicted ... to preserve IP/OOP pairing` 与 `Evolved XI Protection (kept=9, swapped=2)` 零错位零洗阵容通过。
   - **关键文件**：`TacticWriter.cs`、`MatchSkipManager.cs`、`Plugin.cs`、`README.md`。
 - **2026-12-30 | v0.8.1 修复青年队串台跳转、按周死循环与手动战术落位误换主力**
   - **现象**：同步 U18 训练后点击「战术」跳转青年队且右上角下场比赛变为 U18 赛程；同一天时钟推进时 `AutoMaintain` 与防挖角反复触发；赛后手动点 `APPLY TO SLOT 1` 将主力换下并塞入 U18 球员。

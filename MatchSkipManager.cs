@@ -287,9 +287,7 @@ namespace FM27Assistant
                             return;
                         }
 
-                        // Use 65% threshold so normal 2-match-week tiredness (68%-79%) keeps core starters on the pitch;
-                        // only genuinely injured, suspended, heavy-fatigue, or <65% exhausted starters are rotated.
-                        var res = TacticCore.MatchdayLineupResolver.Resolve(saved, liveSnap, TacticManager.IncludeYouthAndReserves, minConditionPct: 65);
+                        var res = TacticCore.MatchdayLineupResolver.Resolve(saved, liveSnap, TacticManager.IncludeYouthAndReserves, minConditionPct: 80);
                         if (!res.Valid)
                         {
                             Plugin.Logger?.LogInfo("[MatchSkip] Saved evolved plan not applicable for current squad, falling back to UnpickedOnly.");
