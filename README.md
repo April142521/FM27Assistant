@@ -1,4 +1,4 @@
-# FM27 Assistant (`v0.7.0`)
+# FM27 Assistant (`v0.8.0`)
 
 专为 **Football Manager 27（Steam PC 版）全托管玩法** 打造的 BepInEx 6 (IL2CPP) 私人辅助 Mod。  
 基于 FM27 官方 `GameInteropSubsystem` / `SI.Bindable.Bindings` 通信协议与官方核武（IGE）通道实现，**无硬编码内存地址偏移**，抗小版本更新能力强。
@@ -9,11 +9,21 @@
 
 ## 核心功能模块
 
-### 1. 训练日程自动托管 & 一线队 2× CA 成长（`1.Train`）
-解决「训练托管给助教后自定义 `.fmf` 训练包会被覆盖」的痛点，并支持一线队专属成长加速：
-- 保持一线队整体训练由插件托管，按自定义 ID 序列（如 Zergos v5 兼职 `1,2` 或全职 `1,2,3,4,5`）循环排布未来 **8 周（`F6`）** 或 **52 周（一整年）**。
-- 内置 **自动侦测训练包 ID**：手动应用一次自定义训练包即可自动识别其 `UniqueId`，支持 `+ Add Last ID` / `Set = Last ID` / 预设一键切换。
-- **每周自动维护（Auto-Maintain Weekly）**：随游戏日期推进自动续排未来训练，换队跳槽时自动接管新球队训练。
+### 1. 智能训练总管 & 一线队 2× CA 成长（`1.Train`）
+基于 FM27 实测训练机制的一键全自动训练中枢（`ONE-CLICK SMART TRAINING SYNC (F6)`），同时覆盖 **一线队 + 预备队/U21/U18 梯队**，并内置一线队专属成长加速：
+- **赛程感知 5 形态智能排表（默认开启）**：自动识别存档中已载入的自定义 `.fmf` 训练包名称与 `UniqueId`（无需手填数字 ID），扫描未来 **8 周** 真实赛程与联赛/季前状态，逐周自动匹配：
+  - **季前准备期**（首个正式比赛周前 / 纯友谊赛周）→ 季前准备期日程
+  - **赛季中无比赛周**（0 赛 / 国际比赛日）→ 无比赛日程
+  - **周中单赛周**（周一–周四 1 赛）→ 周三比赛日日程
+  - **周末单赛周**（周五–周日 1 赛）→ 周六比赛日日程
+  - **一周双赛 / 多赛周**（≥ 2 赛）→ 周三、周六比赛日日程
+  - 底部提供 `Classic ID Mode` 折叠开关，随时可切回旧版手动 ID 序列轮询（如 `1,2` / `1..5`）。
+- **5 档训练强度一键自动锁**：自动将一线队与梯队的体能 5 档（极差→极佳）设为 `不做安排 | 不做安排 | 不做安排 | 双倍强度 | 双倍强度`（高体能双倍强度拉满属性分配权重且不增伤病）。
+- **个人训练重点全自动（无弹窗静默接管）**：
+  - 外场球员无视年龄，只要 `速度 < 19` 或 `爆发力 < 19` 自动挂 **速度（Quickness）**；双速满 19 后按 FM27 实测收益自动顺延补 **耐力（Endurance）** → **抗阻（Strength/Jumping）** → **灵活和平衡**。
+  - 门将自动挂 **门将扑救（Shot Stopping）**。
+- **联动 `5.Tactic` 位置训练对齐（`Align Tactic Pos`）**：对当前演化首发中持球位置熟练度 `< 16` 的非门将主力，自动将其个人训练位置与角色对齐到战术槽位。
+- **每周自动维护（`Auto Weekly Sync`）**：读档时静默记录当前周基线不抢跑，在游戏推进到新一周或换俱乐部时自动全套刷新。
 - **一线队 2× CA 成长加速（`2x CA Growth`）**：
   - 仅追踪当前执教一线队永久归属球员（默认 `Exclude Loans` 排除租入与试训球员，不给别家球队做嫁衣），新援加盟/提拔/出售/外租/跳槽换队均自动同步名单。
   - 日常通过 `PersonReference::PlayerCurrentAbility` 免开核武极速轮询（每 7 游戏天一次），仅在监测到自然 CA 增长时按需通过官方 IGE 补发等量 `+Δ`（严格不超过 `PA` 上限），由 FM27 引擎自然消化为属性成长。
@@ -69,7 +79,7 @@
 | 快捷键 | 功能 |
 | :--- | :--- |
 | `F5` | 立即跳过当前比赛（使用「不使用比赛计划」） |
-| `F6` | 立即排布未来 8 周自定义训练计划 |
+| `F6` | 一键智能训练全套同步（5 形态排表 + 5 档双倍强度 + 个人速度/扑救 + 低熟练度位置对齐；Classic 模式下排 8 周） |
 | `F7` | 一键召唤并满属性锁定全部核心职员 |
 | `F8` | 开始 / 停止协议录制 |
 | `F9` | 显示 / 隐藏插件悬浮窗（标题栏支持鼠标拖拽） |
@@ -91,8 +101,8 @@
    powershell -ExecutionPolicy Bypass -File .\build.ps1
    ```
    （如游戏不在默认路径 `D:\steam\steamapps\common\Football Manager 27`，传入 `-GameDir "你的路径"`。）
-4. **导入 Zergos v5 训练包**：
-   - 将 `.fmf` 训练包放入 `我的文档\Sports Interactive\Football Manager 27\schedules\`，在游戏内「训练 → 日程 → 载入」导入后，用 `1.Train` 页签设定轮换 ID 即可。
+4. **导入自定义训练包**：
+   - 将 5 形态 `.fmf` 训练包（季前准备期 / 赛季中无比赛 / 周三比赛日 / 周六比赛日 / 周三、周六比赛日）放入 `我的文档\Sports Interactive\Football Manager 27\schedules\`，在游戏内「训练 → 概要 → 赛程重点 → 创建新计划 → 定制日程 → 载入」导入后，按 `F6` 即可自动识别并按每周赛程精准匹配（亦可在底部切换 `Classic ID Mode` 使用 Zergos v5 等固定轮换包）。
 
 ---
 
@@ -103,7 +113,9 @@
 | `Plugin.cs` | BepInEx 入口、Harmony 协议监听与会话上下文嗅探 |
 | `FMProtocol.cs` | FM27 FourCC / PropertyID 常量与强类型消息/换人载荷构造器 |
 | `BindChannelClient.cs` | 主线程安全异步 Bindings 读写（支持上下文）、Pin 常驻通道与延迟调度器 |
-| `TrainingManager.cs` | 模块 B：自定义训练日程轮换与每周/换队自动维护 |
+| `TrainingManager.cs` | 模块 B：游戏日期精确读取、经典日程轮换与每周/换队自动维护调度 |
+| `SmartTrainingCore.cs` | 模块 B（v0.8.0）：纯 C# 5 形态自定义日程匹配器、周赛程分类器、个人训练重点决策与低熟练度位置对齐逻辑 |
+| `SmartTrainingManager.cs` | 模块 B（v0.8.0）：一线队 + 梯队智能排表、5 档双倍强度与个人训练重点/位置对齐异步编排器 |
 | `PlayerGrowthCore.cs` | 一线队 2× CA 成长纯 C# 状态机（差分计算、PA 封顶、阵容变动、S/L 日期回滚、防手改误触） |
 | `PlayerGrowthManager.cs` | 一线队 2× CA 成长调度器（免 IGE 极速读取、租借排除与 4 跳 IGE 安全写入） |
 | `CoreTeamManager.cs` | 模块 A：核心职员花名册、Smart Learn、防重复召唤与 Auto-Guard |
@@ -114,7 +126,7 @@
 | `TacticWriter.cs` | 模块 E：双阶段阵型/角色/心态/16 项指令写入 + `EventFmxSwapPlayers` 精准首发落位 |
 | `TacticManager.cs` | 模块 E：异步演化调度、配置/状态持久化与战术报告导出 |
 | `TacticCore/` | 纯托管 C# 战术演化核心（零 Unity 依赖：60 阵型目录、89 角色权重、匈牙利算法、模因进化器、赛前首发解析与报告生成） |
-| `tests/TacticCore.Tests/` | `.NET 8` + xUnit 离线单元测试与性能基准套件（50 项用例） |
+| `tests/TacticCore.Tests/` | `.NET 8` + xUnit 离线单元测试与性能基准套件（56 项用例） |
 | `OverlayUI.cs` | 纯 IMGUI + Win32 鼠标桥接 6 页签悬浮面板（兼容 Unity 6 InputSystem） |
 | `build.ps1` | Roslyn `csc.exe` 一键编译与热替换部署脚本 |
 | `core_team.txt` | 核心职员名单示例/备份（格式：`PersonUID|JobID|JobName|Note`） |

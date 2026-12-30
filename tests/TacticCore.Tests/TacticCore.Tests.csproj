@@ -16,5 +16,6 @@
   <ItemGroup>
     <Compile Include="..\..\TacticCore\*.cs" LinkBase="TacticCore" />
     <Compile Include="..\..\PlayerGrowthCore.cs" Link="PlayerGrowthCore.cs" />
+    <Compile Include="..\..\SmartTrainingCore.cs" Link="SmartTrainingCore.cs" />
   </ItemGroup>
 </Project>

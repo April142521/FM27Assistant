@@ -73,7 +73,7 @@ namespace FM27Assistant
             return map;
         }
 
-        private static Dictionary<string, TypedValue> BuildPersonContexts(string propName, int guid, int teamUid)
+        internal static Dictionary<string, TypedValue> BuildPersonContexts(string propName, int guid, int teamUid)
         {
             var map = GetPersonPropContextMap();
             if (!map.TryGetValue(propName, out var req) || req == null || req.Count == 0)
@@ -546,7 +546,7 @@ namespace FM27Assistant
             catch { }
         }
 
-        private static void ParsePositions(TypedValue tv, int[] fam)
+        internal static void ParsePositions(TypedValue tv, int[] fam)
         {
             if (tv == null || tv.IsNull) return;
             try
@@ -589,7 +589,7 @@ namespace FM27Assistant
             catch { }
         }
 
-        private static void ParseAttributeList(TypedValue tv, PlayerAttributes a, bool isGkList)
+        internal static void ParseAttributeList(TypedValue tv, PlayerAttributes a, bool isGkList)
         {
             if (tv == null || tv.IsNull) return;
             try
@@ -639,7 +639,7 @@ namespace FM27Assistant
             }
         }
 
-        private static bool TryGetRecValue(SI.Core.Record rec, uint key, out TypedValue val)
+        internal static bool TryGetRecValue(SI.Core.Record rec, uint key, out TypedValue val)
         {
             val = null;
             if (rec == null) return false;
@@ -659,7 +659,7 @@ namespace FM27Assistant
             return false;
         }
 
-        private static List<SI.Core.Record> ExtractRecords(TypedValue tv)
+        internal static List<SI.Core.Record> ExtractRecords(TypedValue tv)
         {
             var list = new List<SI.Core.Record>();
             if (tv == null || tv.IsNull) return list;

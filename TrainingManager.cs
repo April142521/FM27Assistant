@@ -37,6 +37,7 @@ namespace FM27Assistant
         private static uint _lastAutoAppliedMondayPacked = 0;
         private static int _lastAutoAppliedTeamUid = 0;
         private static float _nextDateScanTime = 0f;
+        private static float _sessionReadySince = -1f;
         private static int _totalQueuedInBatch = 0;
         private static int _totalSentInBatch = 0;
 
@@ -148,6 +149,14 @@ namespace FM27Assistant
             return new GameDate(monday);
         }
 
+        public static void MarkAutoAppliedNow()
+        {
+            if (HasGameDate)
+                _lastAutoAppliedMondayPacked = GetMondayOf(LatestGameDate).m_packedDate;
+            if (Plugin.CurrentTeamUid > 0)
+                _lastAutoAppliedTeamUid = Plugin.CurrentTeamUid;
+        }
+
         public static void EnqueueApplyWeeks(int weekCount, bool startFromNextWeek = false)
         {
             if (Plugin.LiveInterop == null)
@@ -254,14 +263,41 @@ namespace FM27Assistant
                 if (AutoMaintainEnabled && HasGameDate && ApplyQueue.Count == 0 &&
                     Plugin.SessionGuid > 0 && Plugin.HumanUid > 0 && Plugin.CurrentTeamUid > 0)
                 {
+                    if (_sessionReadySince < 0f)
+                        _sessionReadySince = realtimeNow;
+
+                    // Wait 8s after save load settles so we never fire mid-scene-initialization
+                    if (realtimeNow - _sessionReadySince < 8.0f)
+                        return;
+
                     var curMonday = GetMondayOf(LatestGameDate);
+                    // On initial save load (_lastAutoAppliedTeamUid == 0), record current week as baseline
+                    // so AutoMaintain fires on actual week transitions / club switches, never mid-save-load.
+                    if (_lastAutoAppliedTeamUid == 0)
+                    {
+                        _lastAutoAppliedMondayPacked = curMonday.m_packedDate;
+                        _lastAutoAppliedTeamUid = Plugin.CurrentTeamUid;
+                        return;
+                    }
+
                     bool weekChanged = curMonday.m_packedDate != _lastAutoAppliedMondayPacked;
                     bool teamChanged = Plugin.CurrentTeamUid != _lastAutoAppliedTeamUid;
                     if (weekChanged || teamChanged)
                     {
-                        Plugin.Logger?.LogInfo($"[Training] AutoMaintain triggered (weekChanged={weekChanged}, teamChanged={teamChanged})");
-                        EnqueueApplyWeeks(AutoAheadWeeks, false);
+                        if (SmartTrainingManager.IsBusy || PlayerGrowthManager.IsBusy || StaffEditorService.IsBusy || TacticManager.IsBusy)
+                            return;
+                        Plugin.Logger?.LogInfo($"[Training] AutoMaintain triggered (weekChanged={weekChanged}, teamChanged={teamChanged}, smart={SmartTrainingManager.SmartScheduleEnabled})");
+                        _lastAutoAppliedMondayPacked = curMonday.m_packedDate;
+                        _lastAutoAppliedTeamUid = Plugin.CurrentTeamUid;
+                        if (SmartTrainingManager.SmartScheduleEnabled || SmartTrainingManager.AutoIntensityEnabled || SmartTrainingManager.AutoFocusEnabled)
+                            SmartTrainingManager.RunAutoMaintainCycle(AutoAheadWeeks);
+                        else
+                            EnqueueApplyWeeks(AutoAheadWeeks, false);
                     }
+                }
+                else if (Plugin.CurrentTeamUid <= 0)
+                {
+                    _sessionReadySince = -1f;
                 }
             }
         }

@@ -45,7 +45,7 @@ namespace FM27Assistant
         private bool _loggedGuiErr = false;
         private int _activeTab = 0; // 0=Train, 1=Team, 2=Loan, 3=Match, 4=Tactic, 5=Dev
 
-        private Rect _winRect = new Rect(24, 90, 475, 525);
+        private Rect _winRect = new Rect(24, 90, 475, 535);
 
         private void Awake()
         {
@@ -126,7 +126,13 @@ namespace FM27Assistant
             _f5Was = f5;
 
             bool f6 = (GetAsyncKeyState(VK_F6) & 0x8000) != 0;
-            if (f6 && !_f6Was) TrainingManager.EnqueueApplyWeeks(8, false);
+            if (f6 && !_f6Was)
+            {
+                if (SmartTrainingManager.SmartScheduleEnabled)
+                    SmartTrainingManager.RunFullSmartSync(TrainingManager.AutoAheadWeeks, forceReapplySchedules: false);
+                else
+                    TrainingManager.EnqueueApplyWeeks(8, false);
+            }
             _f6Was = f6;
 
             bool f7 = (GetAsyncKeyState(VK_F7) & 0x8000) != 0;
@@ -149,6 +155,7 @@ namespace FM27Assistant
             Plugin.RefreshLiveContextFromBindings(now);
             BindChannelClient.Tick(now);
             TrainingManager.Tick(now);
+            SmartTrainingManager.Tick(now);
             PlayerGrowthManager.Tick(now);
             CoreTeamManager.Tick(now);
             LoanManager.Tick(now);
@@ -267,87 +274,100 @@ namespace FM27Assistant
         private void DrawTrainingTab(float x, float y, float w)
         {
             float hw = (w - 8f) * 0.5f;
-            float tw = (w - 12f) / 3f;
-
-            GUI.Label(new Rect(x, y, w, 22f), $"Rotation IDs: [ {TrainingManager.RotationText} ]  (Last manual: {TrainingManager.LastSeenScheduleId})");
-            y += 24f;
-
-            if (HitButton(new Rect(x, y, hw, 28f), "Preset: Part-Time (1,2)"))
-            {
-                TrainingManager.RotationText = "1,2";
-                TrainingManager.SaveConfig();
-                TrainingManager.Status = "Preset set: 1,2 (Zergos Part-Time)";
-            }
-            if (HitButton(new Rect(x + hw + 8f, y, hw, 28f), "Preset: Full (1,2,3,4,5)"))
-            {
-                TrainingManager.RotationText = "1,2,3,4,5";
-                TrainingManager.SaveConfig();
-                TrainingManager.Status = "Preset set: 1..5 (Zergos Realistic)";
-            }
-            y += 34f;
-
-            if (HitButton(new Rect(x, y, tw, 26f), "+ Add Last ID"))
-            {
-                if (TrainingManager.LastSeenScheduleId > 0)
-                {
-                    var cur = TrainingManager.ParseRotationIds();
-                    var sb = new StringBuilder();
-                    for (int i = 0; i < cur.Length; i++) { if (i > 0) sb.Append(','); sb.Append(cur[i]); }
-                    sb.Append(',').Append(TrainingManager.LastSeenScheduleId);
-                    TrainingManager.RotationText = sb.ToString();
-                    TrainingManager.SaveConfig();
-                    TrainingManager.Status = "Added ID " + TrainingManager.LastSeenScheduleId;
-                }
-                else TrainingManager.Status = "Apply 1 schedule manually first to detect its ID.";
-            }
-            if (HitButton(new Rect(x + tw + 6f, y, tw, 26f), "Set = Last ID"))
-            {
-                if (TrainingManager.LastSeenScheduleId > 0)
-                {
-                    TrainingManager.RotationText = TrainingManager.LastSeenScheduleId.ToString();
-                    TrainingManager.SaveConfig();
-                    TrainingManager.Status = "Set single ID: " + TrainingManager.LastSeenScheduleId;
-                }
-                else TrainingManager.Status = "Apply 1 schedule manually first to detect its ID.";
-            }
-            if (HitButton(new Rect(x + (tw + 6f) * 2f, y, tw, 26f), "Pop Last"))
-            {
-                var cur = TrainingManager.ParseRotationIds();
-                if (cur.Length > 1)
-                {
-                    var sb = new StringBuilder();
-                    for (int i = 0; i < cur.Length - 1; i++) { if (i > 0) sb.Append(','); sb.Append(cur[i]); }
-                    TrainingManager.RotationText = sb.ToString();
-                    TrainingManager.SaveConfig();
-                    TrainingManager.Status = "Removed last ID.";
-                }
-            }
-            y += 36f;
-
             var green = new Color(0.18f, 0.58f, 0.32f, 1f);
-            if (HitButton(new Rect(x, y, hw, 36f), "Apply Next 8 Wks (F6)", green))
-                TrainingManager.EnqueueApplyWeeks(8, false);
-            if (HitButton(new Rect(x + hw + 8f, y, hw, 36f), "Apply 52 Wks (1 Yr)", green))
-                TrainingManager.EnqueueApplyWeeks(52, false);
-            y += 44f;
+            var blue = new Color(0.18f, 0.48f, 0.78f, 1f);
 
-            bool autoNow = HitToggle(new Rect(x, y, w, 28f), TrainingManager.AutoMaintainEnabled,
-                "Auto-Maintain Weekly (also on club switch)");
-            if (autoNow != TrainingManager.AutoMaintainEnabled)
+            // --- Section 1: One-Click Meta Training Autopilot ---
+            if (SmartTrainingManager.SmartScheduleEnabled)
             {
-                TrainingManager.AutoMaintainEnabled = autoNow;
-                TrainingManager.SaveConfig();
-                TrainingManager.Status = autoNow ? "Auto-Maintain ON!" : "Auto-Maintain OFF.";
+                if (HitButton(new Rect(x, y, w, 40f), "ONE-CLICK SMART TRAINING SYNC (F6)", green))
+                    SmartTrainingManager.RunFullSmartSync(TrainingManager.AutoAheadWeeks, forceReapplySchedules: false);
+                y += 46f;
+
+                bool autoNow = HitToggle(new Rect(x, y, hw, 24f), TrainingManager.AutoMaintainEnabled, "Auto Weekly Sync");
+                if (autoNow != TrainingManager.AutoMaintainEnabled)
+                {
+                    TrainingManager.AutoMaintainEnabled = autoNow;
+                    TrainingManager.SaveConfig();
+                    TrainingManager.Status = autoNow ? "Auto Weekly Sync ON!" : "Auto Weekly Sync OFF.";
+                }
+
+                bool youthOn = HitToggle(new Rect(x + hw + 8f, y, hw, 24f), SmartTrainingManager.IncludeYouthTeams, "Include U21/U18");
+                if (youthOn != SmartTrainingManager.IncludeYouthTeams)
+                {
+                    SmartTrainingManager.IncludeYouthTeams = youthOn;
+                    SmartTrainingManager.SaveConfig();
+                }
+                y += 28f;
+
+                GUI.Label(new Rect(x, y, w, 20f), "5-Pat Schedules + 0/0/0/2x/2x Intensity + Spd/GK Focus");
+                y += 20f;
+                GUI.Label(new Rect(x, y, w, 20f), SmartTrainingManager.ScheduleMatchSummary);
+                y += 20f;
+                GUI.Label(new Rect(x, y, w, 22f), TrainingManager.Status);
+                y += 22f;
+                GUI.Label(new Rect(x, y, w, 24f), SmartTrainingManager.IndividualStatus);
+                y += 28f;
             }
-            y += 32f;
+            else
+            {
+                GUI.Label(new Rect(x, y, w, 20f), $"Classic Rotation: [{TrainingManager.RotationText}] (Last:{TrainingManager.LastSeenScheduleId})");
+                y += 22f;
 
-            GUI.Label(new Rect(x, y, w, 34f), TrainingManager.Status);
-            y += 38f;
+                float qw = (w - 18f) * 0.25f;
+                if (HitButton(new Rect(x, y, qw, 26f), "1,2"))
+                {
+                    TrainingManager.RotationText = "1,2";
+                    TrainingManager.SaveConfig();
+                }
+                if (HitButton(new Rect(x + (qw + 6f), y, qw, 26f), "1..5"))
+                {
+                    TrainingManager.RotationText = "1,2,3,4,5";
+                    TrainingManager.SaveConfig();
+                }
+                if (HitButton(new Rect(x + (qw + 6f) * 2f, y, qw, 26f), "+Last"))
+                {
+                    if (TrainingManager.LastSeenScheduleId > 0)
+                    {
+                        TrainingManager.RotationText = string.Join(",", TrainingManager.ParseRotationIds()) + "," + TrainingManager.LastSeenScheduleId;
+                        TrainingManager.SaveConfig();
+                    }
+                    else TrainingManager.Status = "Apply 1 schedule manually first.";
+                }
+                if (HitButton(new Rect(x + (qw + 6f) * 3f, y, qw, 26f), "=Last"))
+                {
+                    if (TrainingManager.LastSeenScheduleId > 0)
+                    {
+                        TrainingManager.RotationText = TrainingManager.LastSeenScheduleId.ToString();
+                        TrainingManager.SaveConfig();
+                    }
+                    else TrainingManager.Status = "Apply 1 schedule manually first.";
+                }
+                y += 32f;
 
+                if (HitButton(new Rect(x, y, hw, 32f), "Apply 8 Wks (F6)", green))
+                    TrainingManager.EnqueueApplyWeeks(8, false);
+                if (HitButton(new Rect(x + hw + 8f, y, hw, 32f), "Apply 52 Wks (1 Yr)", green))
+                    TrainingManager.EnqueueApplyWeeks(52, false);
+                y += 38f;
+
+                bool autoNow = HitToggle(new Rect(x, y, w, 24f), TrainingManager.AutoMaintainEnabled, "Auto Weekly Maintain");
+                if (autoNow != TrainingManager.AutoMaintainEnabled)
+                {
+                    TrainingManager.AutoMaintainEnabled = autoNow;
+                    TrainingManager.SaveConfig();
+                }
+                y += 28f;
+
+                GUI.Label(new Rect(x, y, w, 30f), TrainingManager.Status);
+                y += 34f;
+            }
+
+            // --- Section 2: First-Team 2x CA Growth (IGE) ---
             GUI.Label(new Rect(x, y, w, 20f), "---- First-Team 2x CA Growth (IGE) ----");
             y += 22f;
 
-            bool caOn = HitToggle(new Rect(x, y, hw, 26f), PlayerGrowthManager.Enabled, "2x CA Growth");
+            bool caOn = HitToggle(new Rect(x, y, hw, 24f), PlayerGrowthManager.Enabled, "2x CA Growth");
             if (caOn != PlayerGrowthManager.Enabled)
             {
                 PlayerGrowthManager.Enabled = caOn;
@@ -356,21 +376,36 @@ namespace FM27Assistant
                 if (caOn) PlayerGrowthManager.StartScan(manual: true);
             }
 
-            bool exclLoan = HitToggle(new Rect(x + hw + 8f, y, hw, 26f), PlayerGrowthManager.ExcludeLoans, "Exclude Loans");
+            bool exclLoan = HitToggle(new Rect(x + hw + 8f, y, hw, 24f), PlayerGrowthManager.ExcludeLoans, "Exclude Loans");
             if (exclLoan != PlayerGrowthManager.ExcludeLoans)
             {
                 PlayerGrowthManager.ExcludeLoans = exclLoan;
                 PlayerGrowthManager.SaveConfig();
                 if (PlayerGrowthManager.Enabled) PlayerGrowthManager.StartScan(manual: true);
             }
-            y += 32f;
+            y += 28f;
 
-            var blue = new Color(0.18f, 0.48f, 0.78f, 1f);
-            if (HitButton(new Rect(x, y, w, 28f), "Scan & Sync 1st-Team CA Now (Weekly Auto)", blue))
+            if (HitButton(new Rect(x, y, w, 28f), "Sync 1st-Team CA Now (Auto Weekly)", blue))
                 PlayerGrowthManager.StartScan(manual: true);
             y += 32f;
 
-            GUI.Label(new Rect(x, y, w, 46f), PlayerGrowthManager.Status);
+            GUI.Label(new Rect(x, y, w, 40f), PlayerGrowthManager.Status);
+            y += 44f;
+
+            // --- Compact Footer Toggles ---
+            bool alignPos = HitToggle(new Rect(x, y, hw, 22f), SmartTrainingManager.AlignPositionWithTactic, "Align Tactic Pos");
+            if (alignPos != SmartTrainingManager.AlignPositionWithTactic)
+            {
+                SmartTrainingManager.AlignPositionWithTactic = alignPos;
+                SmartTrainingManager.SaveConfig();
+            }
+
+            bool classicMode = HitToggle(new Rect(x + hw + 8f, y, hw, 22f), !SmartTrainingManager.SmartScheduleEnabled, "Classic ID Mode");
+            if (classicMode == SmartTrainingManager.SmartScheduleEnabled)
+            {
+                SmartTrainingManager.SmartScheduleEnabled = !classicMode;
+                SmartTrainingManager.SaveConfig();
+            }
         }
 
         private void DrawCoreTeamTab(float x, float y, float w)

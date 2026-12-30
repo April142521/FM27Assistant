@@ -22,7 +22,7 @@ namespace FM27Assistant
     {
         public const string PluginGuid = "com.april142521.fm27assistant";
         public const string PluginName = "FM27 Assistant";
-        public const string PluginVersion = "0.7.0";
+        public const string PluginVersion = "0.8.0";
 
         internal static ManualLogSource Logger;
         internal static GameInteropSubsystem LiveInterop;
@@ -68,6 +68,7 @@ namespace FM27Assistant
             Directory.CreateDirectory(LogDir);
 
             TrainingManager.LoadConfig();
+            SmartTrainingManager.LoadConfig();
             PlayerGrowthManager.LoadConfig();
             PlayerGrowthManager.LoadState();
             CoreTeamManager.LoadRoster();
@@ -240,7 +241,11 @@ namespace FM27Assistant
                 sb.AppendLine();
 
                 int dumped = 0;
-                int limit = tag == "tactic" ? 2000 : 800;
+                int limit = (tag == "tactic" || tag == "all") ? 2500 : 800;
+                if (tag == "all")
+                {
+                    FMProtocol.DumpTrainingSchema(Path.Combine(LogDir, "training_schema.txt"));
+                }
                 foreach (var kv in OpenChannelMap)
                 {
                     var ci = kv.Value;

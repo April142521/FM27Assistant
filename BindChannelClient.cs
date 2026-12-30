@@ -97,6 +97,16 @@ namespace FM27Assistant
         /// </summary>
         public static PinHandle OpenPinned(InteropReference target, string propName, Action<TypedValue> onValue = null, float timeoutSec = 3.0f)
         {
+            return OpenPinnedWithContext(target, propName, null, onValue, timeoutSec);
+        }
+
+        public static PinHandle OpenPinnedWithContext(
+            InteropReference target,
+            string propName,
+            Dictionary<string, TypedValue> contexts,
+            Action<TypedValue> onValue = null,
+            float timeoutSec = 3.0f)
+        {
             if (Plugin.LiveBindings == null || target == null || string.IsNullOrEmpty(propName))
             {
                 onValue?.Invoke(null);
@@ -112,6 +122,18 @@ namespace FM27Assistant
                 Il2CppSystem.ReadOnlySpan<char> rootSpan = rootBp;
                 var rootKey = bindings.Create(ref rootSpan, Bindings.NodeFlags.None);
                 bindings.Set(ref rootKey, FMProtocol.DynInteropRef(target), Bindings.SetFlags.Default);
+
+                if (contexts != null)
+                {
+                    foreach (var kv in contexts)
+                    {
+                        if (string.IsNullOrEmpty(kv.Key)) continue;
+                        var ctxBp = new BindingPath(kv.Key);
+                        Il2CppSystem.ReadOnlySpan<char> ctxSpan = ctxBp;
+                        var ctxKey = bindings.Create(ref rootKey, ref ctxSpan, Bindings.NodeFlags.None);
+                        bindings.Set(ref ctxKey, kv.Value, Bindings.SetFlags.Default);
+                    }
+                }
 
                 var propBp = new BindingPath(propName);
                 Il2CppSystem.ReadOnlySpan<char> propSpan = propBp;

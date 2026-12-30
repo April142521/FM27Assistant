@@ -26,6 +26,7 @@ namespace FM27Assistant
         public const uint KeyIyrz = 1769566810;    // 'iyrZ' (Target Team UID in IGEMovePerson)
         public const uint KeyClub = 1668052322;    // 'club' (Club UID)
         public const uint KeyIndx = 1768842360;    // 'indx' (Offer index)
+        public const uint KeyTiTc = 1416196963;    // 'TiTc' (PlayerTraining sub-context)
 
         // TransferOfferClause keys
         public const uint KeyClex = 1131177336;    // 'Clex'
@@ -45,7 +46,9 @@ namespace FM27Assistant
         public const int RefTypeEditorField = 43;
         public const int RefTypeGame = 54;
         public const int RefTypeIgeMovePerson = 57;
+        public const int RefTypePlayerTraining = 77;
         public const int RefTypeTeamTactic = 126;
+        public const int RefTypeTeamTraining = 128;
         public const int RefTypeTransferActivity = 131;
         public const int RefTypeTransferOffer = 134;
         public const int RefTypeTransferOfferClause = 136;
@@ -65,6 +68,45 @@ namespace FM27Assistant
         public const uint PropTsVI = 1953715785;
         public const uint PropUniqueId = 1970170212;
         public const uint PropTsde = 1953719397;
+
+        // Smart Training / Calendar / Fixture / Individual Training keys (verified from live FM27 capture)
+        public const uint PropWeekStartDate = 1415080048;
+        public const uint PropCanEditTrainingSchedule = 1128612967;
+        public const uint PropTrainingScheduleID = 860311664;
+        public const uint PropTrainingScheduleName = 1265135697;
+        public const uint PropScheduleCategory = 1901469800;
+        public const uint PropIsCustomSchedule = 1682912877;
+        public const uint PropMonday = 1634156874;
+        public const uint PropTuesday = 1647863621;
+        public const uint PropWednesday = 1145392971;
+        public const uint PropThursday = 894134647;
+        public const uint PropFriday = 896222262;
+        public const uint PropSaturday = 1467305014;
+        public const uint PropSunday = 927363683;
+        public const uint PropEvents = 1764833643;
+        public const uint PropFixture = 1464423249;
+        public const uint PropFixtureDate = 1717859429;
+        public const uint PropCompetition = 1668246896;
+        public const uint PropTeamOpponent = 1668566864;
+        public const uint PropFixtureName = 1750165808;
+        public const uint PropDisplayString = 1400140398;
+        public const uint PropShortString = 1632646218;
+        public const uint PropTitle = 1851878758;
+        public const uint PropCondition = 1668179054;
+        public const uint PropIndividualTrainingIntensity = 1936545090;
+        public const uint PropCanEdit = 1299866233;
+        public const uint PropAvailable = 1500668246;
+        public const uint PropHumanControlled = 1215644527;
+        public const uint PropIndividualTrainingType = 1916366156;
+        public const uint PropIndividualTrainingTypeRow = 1916366157;
+        public const uint PropPossibleIndividualTrainingTypes = 1147235651;
+        public const uint PropSortValue = 1903577653;
+        public const uint PropCatg = 1667331175;
+        public const uint PropNewPosition = 1803047737;
+        public const uint PropNewRole = 1484020312;
+        public const uint PropNewPositionAndRole = 1869506638;
+        public const uint PropNewPositionAndRoleRow = 1484020313;
+        public const uint PropPossibleTrainingPositions = 1380344115;
 
         // IGE Move Person / Editor keys
         public const uint PropSelectedJob = 1500739907;
@@ -292,6 +334,92 @@ namespace FM27Assistant
             pairs.Add(new InteropReference.Pair(KeyTacticSlot, tacticSlot));
             pairs.Add(new InteropReference.Pair(KeyDref, teamUid));
             return new TeamTacticReference(pairs);
+        }
+
+        public static TeamTrainingReference BuildTeamTrainingRef(int sessionGuid, int humanUid, int teamUid)
+        {
+            var pairs = new Il2CppSystem.Collections.Generic.List<InteropReference.Pair>();
+            pairs.Add(new InteropReference.Pair(KeyRefType, RefTypeTeamTraining));
+            pairs.Add(new InteropReference.Pair(KeyGuid, sessionGuid));
+            pairs.Add(new InteropReference.Pair(KeyPbpy, humanUid));
+            pairs.Add(new InteropReference.Pair(PropTtea, teamUid));
+            return new TeamTrainingReference(pairs);
+        }
+
+        public static PlayerTrainingReference BuildPlayerTrainingRef(int sessionGuid, int humanUid, int personUid, int subContext = 1)
+        {
+            var pairs = new Il2CppSystem.Collections.Generic.List<InteropReference.Pair>();
+            pairs.Add(new InteropReference.Pair(KeyRefType, RefTypePlayerTraining));
+            pairs.Add(new InteropReference.Pair(KeyGuid, sessionGuid));
+            pairs.Add(new InteropReference.Pair(KeyPbpy, humanUid));
+            pairs.Add(new InteropReference.Pair(KeyPers, personUid));
+            pairs.Add(new InteropReference.Pair(KeyTiTc, subContext));
+            return new PlayerTrainingReference(pairs);
+        }
+
+        public static DynamicReference BuildSetTrainingIntensityPayload(int conditionBand, int intensityValue, string displayValue)
+        {
+            var dr = new DynamicReference();
+            dr[PropPropertyValue] = DynInt(intensityValue);
+            dr[PropDisplayValue] = DynStr(displayValue ?? "");
+            dr[PropCondition] = DynInt(conditionBand);
+            return dr;
+        }
+
+        public static DynamicReference CloneRecordAsDynamicRef(SI.Core.Record src)
+        {
+            var dr = new DynamicReference();
+            if (src == null) return dr;
+            try
+            {
+                var en = src.GetEnumerator();
+                while (en.MoveNext())
+                {
+                    var kv = en.Current;
+                    dr[kv.Key] = kv.Value;
+                }
+            }
+            catch { }
+            return dr;
+        }
+
+        public static DynamicReference BuildPlayerTrainingFocusPayload(SI.Core.Record baseAdditionalFocus, int targetFocusId, string targetDisplayName)
+        {
+            var dr = CloneRecordAsDynamicRef(baseAdditionalFocus);
+            dr[PropHumanControlled] = DynBool(true);
+            var row = new DynamicReference();
+            row[PropPropertyValue] = DynInt(targetFocusId);
+            row[PropDisplayValue] = DynStr(targetDisplayName ?? SmartTrainingCore.FocusDefaultName(targetFocusId));
+            dr[PropIndividualTrainingTypeRow] = DynRef(row);
+            return dr;
+        }
+
+        public static DynamicReference BuildTakeControlPlayerFocusPayload(InteropReference playerTrainingRef, int focusCategoryId)
+        {
+            var dr = new DynamicReference();
+            dr[PropType] = DynInt(1);
+            dr[PropCatg] = DynInt(focusCategoryId);
+            dr[PropId] = DynStr("TrainingControl");
+            dr[PropTarget] = DynInteropRef(playerTrainingRef);
+            return dr;
+        }
+
+        public static DynamicReference BuildPlayerTrainingPositionPayload(SI.Core.Record baseTrainingPos, uint targetPosMask, ulong targetRoleMask, string targetRoleDisplay)
+        {
+            var dr = CloneRecordAsDynamicRef(baseTrainingPos);
+            dr[PropHumanControlled] = DynBool(true);
+
+            var inner = new DynamicReference();
+            inner[PropPosition] = DynUInt(targetPosMask);
+            inner[PropDisplayValue] = DynStr(targetRoleDisplay ?? "");
+            inner[PropPropertyValue] = DynULong(targetRoleMask);
+
+            var row = new DynamicReference();
+            row[PropDisplayValue] = DynStr(targetRoleDisplay ?? "");
+            row[PropPropertyValue] = DynRef(inner);
+
+            dr[PropNewPositionAndRoleRow] = DynRef(row);
+            return dr;
         }
 
         public static DynamicReference BuildConfirmTeamSelectionPayload(bool usingInstantResult, bool cancelled = false)
@@ -612,6 +740,74 @@ namespace FM27Assistant
             catch (Exception ex)
             {
                 Plugin.Logger?.LogWarning($"[FMProtocol] DumpTeamTacticSchema err: {ex.Message}");
+            }
+        }
+
+        private static void AppendRefSchema(
+            StringBuilder sb,
+            string title,
+            Action<Il2CppSystem.Collections.Generic.List<PropertyID>> getProps,
+            Func<uint, BindingKind> getType,
+            Action<uint, Il2CppSystem.Collections.Generic.List<ContextID>> getCtxs,
+            Func<string, bool> nameFilter = null)
+        {
+            try
+            {
+                var props = new Il2CppSystem.Collections.Generic.List<PropertyID>();
+                getProps(props);
+                sb.AppendLine($"=== {title} ({props.Count} props) ===");
+                for (int i = 0; i < props.Count; i++)
+                {
+                    var p = props[i];
+                    string name = p.ToString();
+                    if (nameFilter != null && !nameFilter(name)) continue;
+                    var kind = getType(p.ID);
+                    var ctxs = new Il2CppSystem.Collections.Generic.List<ContextID>();
+                    getCtxs(p.ID, ctxs);
+                    var ctxNames = new List<string>();
+                    for (int c = 0; c < ctxs.Count; c++) ctxNames.Add(ctxs[c].ToString());
+                    string typeName = kind.Type != null ? kind.Type.Name : kind.Reference.ToString();
+                    string ctxStr = ctxNames.Count > 0 ? $" | Ctx=[{string.Join(", ", ctxNames)}]" : "";
+                    sb.AppendLine($"  {name} (id={p.ID}) | Kind={kind.Kind} List={kind.IsList} Type={typeName}{ctxStr}");
+                }
+            }
+            catch (Exception ex)
+            {
+                sb.AppendLine($"=== {title} ERROR: {ex.Message} ===");
+            }
+        }
+
+        public static void DumpTrainingSchema(string outputPath)
+        {
+            try
+            {
+                var sb = new StringBuilder();
+                sb.AppendLine($"=== FM27 Training & Calendar Live Schema ({System.DateTime.Now:yyyy-MM-dd HH:mm:ss}) ===");
+                AppendRefSchema(sb, "CalendarReference", CalendarReference.GetPropertiesInternal, CalendarReference.GetPropertyTypeInternal, CalendarReference.GetContextsInternal);
+                AppendRefSchema(sb, "CalendarWeekReference", CalendarWeekReference.GetPropertiesInternal, CalendarWeekReference.GetPropertyTypeInternal, CalendarWeekReference.GetContextsInternal);
+                AppendRefSchema(sb, "CalendarDayReference", CalendarDayReference.GetPropertiesInternal, CalendarDayReference.GetPropertyTypeInternal, CalendarDayReference.GetContextsInternal);
+                AppendRefSchema(sb, "CalendarEventReference", CalendarEventReference.GetPropertiesInternal, CalendarEventReference.GetPropertyTypeInternal, CalendarEventReference.GetContextsInternal);
+                AppendRefSchema(sb, "CustomTrainingScheduleReference", CustomTrainingScheduleReference.GetPropertiesInternal, CustomTrainingScheduleReference.GetPropertyTypeInternal, CustomTrainingScheduleReference.GetContextsInternal);
+                AppendRefSchema(sb, "TrainingWeekScheduleReference", TrainingWeekScheduleReference.GetPropertiesInternal, TrainingWeekScheduleReference.GetPropertyTypeInternal, TrainingWeekScheduleReference.GetContextsInternal);
+                AppendRefSchema(sb, "TeamTrainingReference", TeamTrainingReference.GetPropertiesInternal, TeamTrainingReference.GetPropertyTypeInternal, TeamTrainingReference.GetContextsInternal);
+                AppendRefSchema(sb, "TeamFixtureReference", TeamFixtureReference.GetPropertiesInternal, TeamFixtureReference.GetPropertyTypeInternal, TeamFixtureReference.GetContextsInternal);
+                AppendRefSchema(sb, "IndividualTrainingOverviewReference", IndividualTrainingOverviewReference.GetPropertiesInternal, IndividualTrainingOverviewReference.GetPropertyTypeInternal, IndividualTrainingOverviewReference.GetContextsInternal);
+                AppendRefSchema(sb, "TrainingIntensityConditionReference", TrainingIntensityConditionReference.GetPropertiesInternal, TrainingIntensityConditionReference.GetPropertyTypeInternal, TrainingIntensityConditionReference.GetContextsInternal);
+                AppendRefSchema(sb, "TrainingIntensityConditionSelectionReference", TrainingIntensityConditionSelectionReference.GetPropertiesInternal, TrainingIntensityConditionSelectionReference.GetPropertyTypeInternal, TrainingIntensityConditionSelectionReference.GetContextsInternal);
+                AppendRefSchema(sb, "TrainingIntensityOrRestReference", TrainingIntensityOrRestReference.GetPropertiesInternal, TrainingIntensityOrRestReference.GetPropertyTypeInternal, TrainingIntensityOrRestReference.GetContextsInternal);
+                AppendRefSchema(sb, "TrainingAdditionalFocusReference", TrainingAdditionalFocusReference.GetPropertiesInternal, TrainingAdditionalFocusReference.GetPropertyTypeInternal, TrainingAdditionalFocusReference.GetContextsInternal);
+                AppendRefSchema(sb, "TrainingPositionReference", TrainingPositionReference.GetPropertiesInternal, TrainingPositionReference.GetPropertyTypeInternal, TrainingPositionReference.GetContextsInternal);
+                AppendRefSchema(sb, "TeamReference (train/fixt/cal/season)", TeamReference.GetPropertiesInternal, TeamReference.GetPropertyTypeInternal, TeamReference.GetContextsInternal,
+                    n => { string l = n.ToLowerInvariant(); return l.Contains("train") || l.Contains("sched") || l.Contains("fixt") || l.Contains("cal") || l.Contains("season") || l.Contains("match") || l.Contains("intens") || l.Contains("focus"); });
+                AppendRefSchema(sb, "PersonReference (train/focus/intens/pos/cond)", PersonReference.GetPropertiesInternal, PersonReference.GetPropertyTypeInternal, PersonReference.GetContextsInternal,
+                    n => { string l = n.ToLowerInvariant(); return l.Contains("train") || l.Contains("focus") || l.Contains("intens") || l.Contains("rest") || l.Contains("oop") || l.Contains("cond") || l.Contains("sharp") || l.Contains("fatig"); });
+
+                System.IO.File.WriteAllText(outputPath, sb.ToString(), Encoding.UTF8);
+                Plugin.Logger?.LogInfo($"[FMProtocol] Dumped Training/Calendar schema -> {outputPath}");
+            }
+            catch (Exception ex)
+            {
+                Plugin.Logger?.LogWarning($"[FMProtocol] DumpTrainingSchema err: {ex.Message}");
             }
         }
 
