@@ -22,7 +22,7 @@ namespace FM27Assistant
     {
         public const string PluginGuid = "com.april142521.fm27assistant";
         public const string PluginName = "FM27 Assistant";
-        public const string PluginVersion = "0.8.0";
+        public const string PluginVersion = "0.8.1";
 
         internal static ManualLogSource Logger;
         internal static GameInteropSubsystem LiveInterop;
@@ -40,6 +40,7 @@ namespace FM27Assistant
         internal static int HumanUid = 0;
         internal static int CurrentTeamUid = 0;
         internal static int CurrentClubUid = 0;
+        private static bool _hasAuthoritativeTeamUid = false;
 
         private static float _nextCtxRefresh = 0f;
         internal static readonly string DataDir = Path.Combine(
@@ -107,7 +108,7 @@ namespace FM27Assistant
         internal static void RefreshLiveContextFromBindings(float now)
         {
             if (now < _nextCtxRefresh || LiveBindings == null) return;
-            _nextCtxRefresh = now + 2.0f;
+            _nextCtxRefresh = now + (CurrentTeamUid > 0 ? 2.0f : 0.5f);
 
             try
             {
@@ -133,7 +134,10 @@ namespace FM27Assistant
                             {
                                 var r = FMProtocol.TryExtractInteropRef(node.Value);
                                 if (r != null && r.TryGetValue(FMProtocol.KeyDref, out int t) && t > 0)
+                                {
                                     CurrentTeamUid = t;
+                                    _hasAuthoritativeTeamUid = true;
+                                }
                             }
                         }
                     }
@@ -165,11 +169,16 @@ namespace FM27Assistant
                     rid.StartsWith("customtrainingschedule:", StringComparison.OrdinalIgnoreCase) ||
                     rid.StartsWith("teamtraining:", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (r.TryGetValue(FMProtocol.KeyTeam, out int t) && t > 0) CurrentTeamUid = t;
+                    // Never let opening a U21/U18 training channel overwrite authoritative First Team UID!
+                    if (!_hasAuthoritativeTeamUid && CurrentTeamUid <= 0 &&
+                        r.TryGetValue(FMProtocol.KeyTeam, out int t) && t > 0)
+                        CurrentTeamUid = t;
                 }
                 else if (rid.StartsWith("igemoveperson:", StringComparison.OrdinalIgnoreCase))
                 {
-                    if (r.TryGetValue(FMProtocol.KeyIyrz, out int t) && t > 0) CurrentTeamUid = t;
+                    if (!_hasAuthoritativeTeamUid && CurrentTeamUid <= 0 &&
+                        r.TryGetValue(FMProtocol.KeyIyrz, out int t) && t > 0)
+                        CurrentTeamUid = t;
                 }
                 else if (rid.StartsWith("TransferActivity:", StringComparison.OrdinalIgnoreCase))
                 {
@@ -416,7 +425,8 @@ namespace FM27Assistant
             {
                 if (eventID == (uint)InteropEventIDs.EventFmxConfirmTrainingSchedule)
                 {
-                    TrainingManager.OnManualScheduleEvent(data);
+                    if (!SmartTrainingManager.IsBusy && !TrainingManager.IsQueueActive)
+                        TrainingManager.OnManualScheduleEvent(data);
                 }
                 else if (eventID == (uint)InteropEventIDs.EventFmxMoveToTeam ||
                          eventID == (uint)InteropEventIDs.EventFmxMoveToTeamConfirm)

@@ -65,7 +65,8 @@ namespace FM27Assistant.TacticCore
                 return res;
 
             bool IsMatchFit(SquadPlayer p) =>
-                !p.IsInjured && !p.IsSuspended && !p.IsHeavyFatigue && p.ConditionPct >= minConditionPct;
+                !p.IsInjured && !p.IsSuspended &&
+                (minConditionPct <= 0 || (!p.IsHeavyFatigue && p.ConditionPct >= minConditionPct));
 
             var assigned = new int[11];
             var usedUids = new HashSet<int>();

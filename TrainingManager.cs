@@ -41,6 +41,8 @@ namespace FM27Assistant
         private static int _totalQueuedInBatch = 0;
         private static int _totalSentInBatch = 0;
 
+        public static bool IsQueueActive => !ApplyQueue.IsEmpty;
+
         public static void LoadConfig()
         {
             try
@@ -105,7 +107,7 @@ namespace FM27Assistant
                 var rec = data.Get()?.TryCast<SI.Core.Record>();
                 if (rec == null) return;
 
-                if (rec.ContainsKey(FMProtocol.PropDate) && FMProtocol.TryExtractGameDate(rec[FMProtocol.PropDate], out var gd))
+                if (!HasGameDate && rec.ContainsKey(FMProtocol.PropDate) && FMProtocol.TryExtractGameDate(rec[FMProtocol.PropDate], out var gd))
                 {
                     UpdateGameDate(gd, "calendar-event");
                 }
@@ -146,15 +148,17 @@ namespace FM27Assistant
             int dow = (int)dt.DayOfWeek; // Sunday=0, Monday=1..Saturday=6
             int diff = (dow - 1 + 7) % 7;
             var monday = dt.AddDays(-diff);
-            return new GameDate(monday);
+            // Strip time-of-day bits so m_packedDate is invariant across every hour/minute of the same week
+            return new GameDate(new Il2CppSystem.DateTime(monday.Year, monday.Month, monday.Day));
         }
 
         public static void MarkAutoAppliedNow()
         {
             if (HasGameDate)
                 _lastAutoAppliedMondayPacked = GetMondayOf(LatestGameDate).m_packedDate;
-            if (Plugin.CurrentTeamUid > 0)
-                _lastAutoAppliedTeamUid = Plugin.CurrentTeamUid;
+            int firstUid = SmartTrainingManager.ResolveFirstTeamUid();
+            if (firstUid > 0)
+                _lastAutoAppliedTeamUid = firstUid;
         }
 
         public static void EnqueueApplyWeeks(int weekCount, bool startFromNextWeek = false)

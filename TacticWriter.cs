@@ -258,7 +258,10 @@ namespace FM27Assistant
                     OopRole = src.OopRole,
                     IpEff = src.IpEff,
                     OopEff = src.OopEff,
-                    CombinedEff = src.CombinedEff
+                    CombinedEff = src.CombinedEff,
+                    IpFamiliarity = src.IpFamiliarity,
+                    OopFamiliarity = src.OopFamiliarity,
+                    MetaAttrsTag = src.MetaAttrsTag ?? ""
                 };
             }
             var liveState = new EvolvedTacticState
@@ -266,6 +269,7 @@ namespace FM27Assistant
                 ClubUid = Plugin.CurrentClubUid,
                 TeamUid = Plugin.CurrentTeamUid,
                 TacticSlot = TacticManager.TargetTacticSlot,
+                UseMetaEngine = tactic.UsedMetaEngine,
                 IpFormation = tactic.IpFormation,
                 OopFormation = tactic.OopFormation,
                 Slots = liveOrderedSlots,
@@ -404,9 +408,10 @@ namespace FM27Assistant
                     return;
                 }
 
-                // Resolve match-fit starters directly in FM27's live 0..10 slot order!
+                // Manual tactic apply: keep all healthy evolved starters even right after a match (minConditionPct: 0);
+                // only substitute genuinely injured/suspended/departed slots. Matchday 80% fatigue filter stays in MatchSkipManager.
                 var resolved = snapshot != null
-                    ? MatchdayLineupResolver.Resolve(liveState, snapshot, includeYouthAndReserves)
+                    ? MatchdayLineupResolver.Resolve(liveState, snapshot, includeYouthAndReserves, minConditionPct: 0)
                     : null;
 
                 var orderedForLiveSlots = new int[11];

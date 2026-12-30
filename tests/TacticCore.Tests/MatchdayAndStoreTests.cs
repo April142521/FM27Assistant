@@ -61,6 +61,30 @@ namespace FM27Assistant.TacticCore.Tests
         }
 
         [Fact]
+        public void Resolve_ManualApplyMinConditionZero_KeepsPostMatchTiredStartersAndStillReplacesInjured()
+        {
+            var (snap, _, state) = BuildSavedScenario();
+
+            int tiredUid = state.Slots[4].PlayerUid;
+            int heavyFatigueUid = state.Slots[6].PlayerUid;
+            int injuredUid = state.Slots[8].PlayerUid;
+
+            snap.Players.First(p => p.PersonUid == tiredUid).ConditionPct = 67;
+            snap.Players.First(p => p.PersonUid == heavyFatigueUid).ConditionPct = 55;
+            snap.Players.First(p => p.PersonUid == heavyFatigueUid).IsHeavyFatigue = true;
+            snap.Players.First(p => p.PersonUid == injuredUid).IsInjured = true;
+
+            var resolved = MatchdayLineupResolver.Resolve(state, snap, includeYouthAndReserves: true, minConditionPct: 0);
+
+            Assert.True(resolved.Valid);
+            Assert.Equal(10, resolved.PreservedCount);
+            Assert.Equal(1, resolved.SwappedCount);
+            Assert.Equal(tiredUid, resolved.StarterUids[4]);
+            Assert.Equal(heavyFatigueUid, resolved.StarterUids[6]);
+            Assert.NotEqual(injuredUid, resolved.StarterUids[8]);
+        }
+
+        [Fact]
         public void Resolve_MultiAbsenceCascade_NeverDuplicatesPlayer_AndKeepsGkInSlot0()
         {
             var (snap, _, state) = BuildSavedScenario();

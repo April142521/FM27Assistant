@@ -27,7 +27,7 @@ namespace FM27Assistant
 
         // User-configurable toggles
         public static bool SmartScheduleEnabled = true;
-        public static bool IncludeYouthTeams = true;
+        public static bool IncludeYouthTeams = false;
         public static bool AutoIntensityEnabled = true;
         public static bool AutoFocusEnabled = true;
         public static bool AlignPositionWithTactic = true;
@@ -471,7 +471,7 @@ namespace FM27Assistant
         // Team Discovery (First Team + Optional U21/Reserve + U18)
         // =========================================================================
 
-        private static int ResolveFirstTeamUid()
+        internal static int ResolveFirstTeamUid()
         {
             if (Plugin.LiveBindings != null)
             {
@@ -569,7 +569,12 @@ namespace FM27Assistant
                         catch { }
 
                         pending--;
-                        if (pending == 0) onDone?.Invoke(list);
+                        if (pending == 0)
+                        {
+                            // Process youth teams BEFORE First Team so First Team is always the final team context touched
+                            list.Sort((a, b) => a.IsFirstTeam.CompareTo(b.IsFirstTeam));
+                            onDone?.Invoke(list);
+                        }
                     }, 1.5f);
                 }
             }, 1.5f);
@@ -582,7 +587,8 @@ namespace FM27Assistant
         private static void RunSmartSchedulesForTeams(List<TeamTarget> teams, int weeksAhead, bool forceReapply, Action onDone)
         {
             TrainingManager.Status = "Materializing training calendar...";
-            PinCalendarForTeam(teams[0], liveCalRef =>
+            var discoveryTeam = teams.FirstOrDefault(t => t.IsFirstTeam) ?? teams[0];
+            PinCalendarForTeam(discoveryTeam, liveCalRef =>
             {
                 if (liveCalRef == null)
                 {

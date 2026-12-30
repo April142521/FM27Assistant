@@ -48,6 +48,7 @@ namespace FM27Assistant
         private static int _lastGuardedTeamUid = 0;
         private static uint _lastGuardMondayPacked = 0;
         private static float _nextGuardPollTime = 0f;
+        private static readonly HashSet<int> AntiPoachAttemptedThisWeek = new HashSet<int>();
 
         public static void LoadRoster()
         {
@@ -402,6 +403,7 @@ namespace FM27Assistant
                     if (mondayPacked != 0 && mondayPacked != _lastGuardMondayPacked)
                     {
                         _lastGuardMondayPacked = mondayPacked;
+                        AntiPoachAttemptedThisWeek.Clear();
                         RunAntiPoachCheck();
                     }
                 }
@@ -416,6 +418,7 @@ namespace FM27Assistant
             for (int i = 0; i < Roster.Count; i++)
             {
                 var member = Roster[i];
+                if (AntiPoachAttemptedThisWeek.Contains(member.PersonUid)) continue;
                 var pref = FMProtocol.BuildPersonRef(Plugin.SessionGuid, member.PersonUid);
                 BindChannelClient.ReadProp(pref, "Club", tv =>
                 {
@@ -426,6 +429,7 @@ namespace FM27Assistant
 
                     if (staffClubUid != Plugin.CurrentClubUid)
                     {
+                        if (!AntiPoachAttemptedThisWeek.Add(member.PersonUid)) return;
                         Plugin.Logger?.LogWarning($"[CoreTeam] ANTI-POACH TRIGGERED! UID {member.PersonUid} is at club {staffClubUid} != {Plugin.CurrentClubUid}. Pulling back!");
                         SummonQueue.Enqueue(new SummonTask
                         {
