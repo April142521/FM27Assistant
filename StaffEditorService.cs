@@ -123,6 +123,11 @@ namespace FM27Assistant
         private static void TryStartNext()
         {
             if (_busy || JobQueue.IsEmpty) return;
+            if (PlayerGrowthManager.IsBusy)
+            {
+                BindChannelClient.Delay(0.5f, TryStartNext);
+                return;
+            }
             if (Plugin.LiveInterop == null || Plugin.LiveBindings == null || Plugin.SessionGuid <= 0 || Plugin.HumanUid <= 0)
             {
                 Status = "Wait: Interop/Bindings/Session not ready.";

@@ -9,6 +9,8 @@ loan_config.txt
 match_skip_config.txt
 tactic_config.txt
 evolved_tactic_state.json
+player_growth_config.txt
+player_growth_state.json
 .superpowers/
 tests/*/bin/
 tests/*/obj/

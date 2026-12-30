@@ -22,7 +22,7 @@ namespace FM27Assistant
     {
         public const string PluginGuid = "com.april142521.fm27assistant";
         public const string PluginName = "FM27 Assistant";
-        public const string PluginVersion = "0.6.0";
+        public const string PluginVersion = "0.6.1";
 
         internal static ManualLogSource Logger;
         internal static GameInteropSubsystem LiveInterop;
@@ -68,6 +68,8 @@ namespace FM27Assistant
             Directory.CreateDirectory(LogDir);
 
             TrainingManager.LoadConfig();
+            PlayerGrowthManager.LoadConfig();
+            PlayerGrowthManager.LoadState();
             CoreTeamManager.LoadRoster();
             LoanManager.LoadConfig();
             MatchSkipManager.LoadConfig();
@@ -373,6 +375,11 @@ namespace FM27Assistant
                                 dummyRef.SetValue(pidK, pidV);
                         }
                         CoreTeamManager.OnSelectedJobWrite(dummyRef, data);
+                    }
+                    else if (info.PropertyId == FMProtocol.PropPropertyValue &&
+                             info.RefName.StartsWith("editorfield:", StringComparison.OrdinalIgnoreCase))
+                    {
+                        PlayerGrowthManager.OnEditorFieldWrite(info.PersistentId, info.PropertyId, data);
                     }
 
                     if (!Plugin.Recording || info.PropertyId == FMProtocol.PropIdleTime) return;

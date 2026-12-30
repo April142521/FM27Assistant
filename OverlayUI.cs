@@ -149,6 +149,7 @@ namespace FM27Assistant
             Plugin.RefreshLiveContextFromBindings(now);
             BindChannelClient.Tick(now);
             TrainingManager.Tick(now);
+            PlayerGrowthManager.Tick(now);
             CoreTeamManager.Tick(now);
             LoanManager.Tick(now);
             TacticManager.Tick(now);
@@ -338,9 +339,38 @@ namespace FM27Assistant
                 TrainingManager.SaveConfig();
                 TrainingManager.Status = autoNow ? "Auto-Maintain ON!" : "Auto-Maintain OFF.";
             }
-            y += 36f;
+            y += 32f;
 
-            GUI.Label(new Rect(x, y, w, 80f), TrainingManager.Status);
+            GUI.Label(new Rect(x, y, w, 34f), TrainingManager.Status);
+            y += 38f;
+
+            GUI.Label(new Rect(x, y, w, 20f), "---- First-Team 2x CA Growth (IGE) ----");
+            y += 22f;
+
+            bool caOn = HitToggle(new Rect(x, y, hw, 26f), PlayerGrowthManager.Enabled, "2x CA Growth");
+            if (caOn != PlayerGrowthManager.Enabled)
+            {
+                PlayerGrowthManager.Enabled = caOn;
+                PlayerGrowthManager.SaveConfig();
+                PlayerGrowthManager.Status = caOn ? "2x CA Growth ON! Syncing 1st team..." : "2x CA Growth OFF.";
+                if (caOn) PlayerGrowthManager.StartScan(manual: true);
+            }
+
+            bool exclLoan = HitToggle(new Rect(x + hw + 8f, y, hw, 26f), PlayerGrowthManager.ExcludeLoans, "Exclude Loans");
+            if (exclLoan != PlayerGrowthManager.ExcludeLoans)
+            {
+                PlayerGrowthManager.ExcludeLoans = exclLoan;
+                PlayerGrowthManager.SaveConfig();
+                if (PlayerGrowthManager.Enabled) PlayerGrowthManager.StartScan(manual: true);
+            }
+            y += 32f;
+
+            var blue = new Color(0.18f, 0.48f, 0.78f, 1f);
+            if (HitButton(new Rect(x, y, w, 28f), "Scan & Sync 1st-Team CA Now (Weekly Auto)", blue))
+                PlayerGrowthManager.StartScan(manual: true);
+            y += 32f;
+
+            GUI.Label(new Rect(x, y, w, 46f), PlayerGrowthManager.Status);
         }
 
         private void DrawCoreTeamTab(float x, float y, float w)

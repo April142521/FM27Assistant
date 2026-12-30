@@ -271,23 +271,50 @@ namespace FM27Assistant
             if (Plugin.LiveBindings == null) return;
             try
             {
+                int bestPriority = 0;
+                GameDate bestDate = default;
+                string bestProp = null;
+
                 foreach (var kv in Plugin.OpenChannelMap)
                 {
                     var ci = kv.Value;
-                    if (!ci.RefName.StartsWith("game:", StringComparison.OrdinalIgnoreCase)) continue;
-                    string pLow = ci.PropertyStr.ToLowerInvariant();
-                    if (!pLow.Contains("date") && !pLow.Contains("time")) continue;
-                    if (ci.PropertyId == FMProtocol.PropIdleTime) continue;
+                    if (ci == null || !ci.RefName.StartsWith("game:", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (ci.PropertyId == FMProtocol.PropIdleTime || string.IsNullOrEmpty(ci.PropertyStr)) continue;
+
+                    int colon = ci.PropertyStr.IndexOf(':');
+                    string clean = (colon > 0 ? ci.PropertyStr.Substring(0, colon) : ci.PropertyStr).Trim();
+                    string pLow = clean.ToLowerInvariant();
+
+                    int prio = 0;
+                    if (pLow == "currentgamedate" || pLow == "currentdate" || pLow == "date" || pLow == "gamedate")
+                        prio = 3;
+                    else if (pLow == "currenttime" || pLow == "datetime" || pLow == "gamedatetime")
+                        prio = 2;
+                    else if (pLow.Contains("date") &&
+                             !pLow.Contains("earliest") && !pLow.Contains("latest") && !pLow.Contains("transfer") &&
+                             !pLow.Contains("window") && !pLow.Contains("deadline") && !pLow.Contains("next") &&
+                             !pLow.Contains("last") && !pLow.Contains("end") && !pLow.Contains("start") &&
+                             !pLow.Contains("season") && !pLow.Contains("expiry") && !pLow.Contains("holiday") &&
+                             !pLow.Contains("return") && !pLow.Contains("birth") && !pLow.Contains("save") &&
+                             !pLow.Contains("match") && !pLow.Contains("fixture"))
+                        prio = 1;
+
+                    if (prio <= bestPriority) continue;
 
                     var bk = ci.BindKey;
-                    if (Plugin.LiveBindings.TryGetNode(ref bk, out var node) && node != null)
+                    if (Plugin.LiveBindings.TryGetNode(ref bk, out var node) && node != null &&
+                        FMProtocol.TryExtractGameDate(node.Value, out var gd))
                     {
-                        if (FMProtocol.TryExtractGameDate(node.Value, out var gd))
-                        {
-                            UpdateGameDate(gd, "game-binding:" + ci.PropertyStr);
-                            return;
-                        }
+                        bestPriority = prio;
+                        bestDate = gd;
+                        bestProp = clean;
+                        if (bestPriority == 3) break;
                     }
+                }
+
+                if (bestPriority > 0)
+                {
+                    UpdateGameDate(bestDate, "game-binding:" + bestProp);
                 }
             }
             catch { }

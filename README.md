@@ -1,19 +1,23 @@
-# FM27 Assistant (`v0.6.0`)
+# FM27 Assistant (`v0.6.1`)
 
 专为 **Football Manager 27（Steam PC 版）全托管玩法** 打造的 BepInEx 6 (IL2CPP) 私人辅助 Mod。  
 基于 FM27 官方 `GameInteropSubsystem` / `SI.Bindable.Bindings` 通信协议与官方核武（IGE）通道实现，**无硬编码内存地址偏移**，抗小版本更新能力强。
 
-> **前置条件**：需要已安装并启用 **FM27 官方游戏内编辑器（In-Game Editor）DLC**（仅职员模块需要）与 **BepInEx 6 (Unity IL2CPP x64)**。
+> **前置条件**：需要已安装并启用 **FM27 官方游戏内编辑器（In-Game Editor）DLC**（职员模块与一线队 2× CA 成长模块需要）与 **BepInEx 6 (Unity IL2CPP x64)**。
 
 ---
 
 ## 核心功能模块
 
-### 1. 训练日程自动托管（`1.Train`）
-解决「训练托管给助教后自定义 `.fmf` 训练包会被覆盖」的痛点：
+### 1. 训练日程自动托管 & 一线队 2× CA 成长（`1.Train`）
+解决「训练托管给助教后自定义 `.fmf` 训练包会被覆盖」的痛点，并支持一线队专属成长加速：
 - 保持一线队整体训练由插件托管，按自定义 ID 序列（如 Zergos v5 兼职 `1,2` 或全职 `1,2,3,4,5`）循环排布未来 **8 周（`F6`）** 或 **52 周（一整年）**。
 - 内置 **自动侦测训练包 ID**：手动应用一次自定义训练包即可自动识别其 `UniqueId`，支持 `+ Add Last ID` / `Set = Last ID` / 预设一键切换。
 - **每周自动维护（Auto-Maintain Weekly）**：随游戏日期推进自动续排未来训练，换队跳槽时自动接管新球队训练。
+- **一线队 2× CA 成长加速（`2x CA Growth`）**：
+  - 仅追踪当前执教一线队永久归属球员（默认 `Exclude Loans` 排除租入与试训球员，不给别家球队做嫁衣），新援加盟/提拔/出售/外租/跳槽换队均自动同步名单。
+  - 日常通过 `PersonReference::PlayerCurrentAbility` 免开核武极速轮询（每 7 游戏天一次），仅在监测到自然 CA 增长时按需通过官方 IGE 补发等量 `+Δ`（严格不超过 `PA` 上限），由 FM27 引擎自然消化为属性成长。
+  - 内置手动核武改 CA 实时拦截、异常跳变保护与最近 16 个日期快照回滚（防 S/L 读档误触发），完整明细记录于 `logs\player_growth_log.txt`。
 
 ### 2. 绝对忠诚满属性核心职员团（`2.Team`）
 打造一支只忠于你、无论跳槽去哪级联赛都能随叫随到的顶级教练/管理团队：
@@ -53,7 +57,7 @@
 - **Deep Record (`F8`)**：录制真实 `SendEvent` / `UpdateChannelData` / `TryGetActionHandler` 流量到 `我的文档\Sports Interactive\Football Manager 27\FM27Assistant\logs\spy_log_v4.txt`。
 - **Live State Dump (`F10`)**：实时导出当前打开的 Bindings 通道与值快照（支持 `Squad/Tactic` 与 `Loan/Offer` 过滤）。
 
-> **配置与名单持久化位置**：所有配置文件、`core_team.txt`、`tactic_config.txt`、`evolved_tactic_state.json` 及 `logs/` 默认保存在 `我的文档\Sports Interactive\Football Manager 27\FM27Assistant\`，独立于 Steam 游戏目录，重装游戏或验证文件完整性也不会丢失。
+> **配置与名单持久化位置**：所有配置文件、`core_team.txt`、`tactic_config.txt`、`evolved_tactic_state.json`、`player_growth_config.txt`、`player_growth_state.json` 及 `logs/` 默认保存在 `我的文档\Sports Interactive\Football Manager 27\FM27Assistant\`，独立于 Steam 游戏目录，重装游戏或验证文件完整性也不会丢失。
 
 ---
 
@@ -97,6 +101,8 @@
 | `FMProtocol.cs` | FM27 FourCC / PropertyID 常量与强类型消息/换人载荷构造器 |
 | `BindChannelClient.cs` | 主线程安全异步 Bindings 读写（支持上下文）、Pin 常驻通道与延迟调度器 |
 | `TrainingManager.cs` | 模块 B：自定义训练日程轮换与每周/换队自动维护 |
+| `PlayerGrowthCore.cs` | 一线队 2× CA 成长纯 C# 状态机（差分计算、PA 封顶、阵容变动、S/L 日期回滚、防手改误触） |
+| `PlayerGrowthManager.cs` | 一线队 2× CA 成长调度器（免 IGE 极速读取、租借排除与 4 跳 IGE 安全写入） |
 | `CoreTeamManager.cs` | 模块 A：核心职员花名册、Smart Learn、防重复召唤与 Auto-Guard |
 | `StaffEditorService.cs` | 模块 A：官方 IGE 节点树动态遍历、属性/合同/关系一键改造 |
 | `LoanManager.cs` | 模块 C：租借条款自动清零、报价智能评分与自动审批 |
@@ -105,7 +111,7 @@
 | `TacticWriter.cs` | 模块 E：双阶段阵型/角色/心态/16 项指令写入 + `EventFmxSwapPlayers` 精准首发落位 |
 | `TacticManager.cs` | 模块 E：异步演化调度、配置/状态持久化与战术报告导出 |
 | `TacticCore/` | 纯托管 C# 战术演化核心（零 Unity 依赖：60 阵型目录、89 角色权重、匈牙利算法、模因进化器、赛前首发解析与报告生成） |
-| `tests/TacticCore.Tests/` | `.NET 8` + xUnit 离线单元测试与性能基准套件（40 项用例） |
+| `tests/TacticCore.Tests/` | `.NET 8` + xUnit 离线单元测试与性能基准套件（47 项用例） |
 | `OverlayUI.cs` | 纯 IMGUI + Win32 鼠标桥接 6 页签悬浮面板（兼容 Unity 6 InputSystem） |
 | `build.ps1` | Roslyn `csc.exe` 一键编译与热替换部署脚本 |
 | `core_team.txt` | 核心职员名单示例/备份（格式：`PersonUID|JobID|JobName|Note`） |
