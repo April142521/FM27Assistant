@@ -10,8 +10,14 @@
 - FM27 原生层对 `ContextID` 类型校验严格，传错类型（如手构 `ConditionRange`/`MonthIndex`）会直接触发原生闪退；读取自定义日程需先取 `TrainingScheduleCategoryDropdown` 原生 `DropdownItem` 并校验 `IsCustomSchedule == true`，读取 `PlayerTraining::AdditionalFocus` 需传 `Judge`（当前主教练 `PersonReference`）。
 - `GameDate.m_packedDate` 低 8 位含当日时分；按周去重（`TrainingManager.GetMondayOf` 等）必须先按 `Year/Month/Day` 剥离时分，否则每次游戏时钟推进都会误判换周触发循环。
 - `Plugin.CurrentTeamUid` 必须以 `game::GameCurrentManagerClubTeam` 为唯一权威来源，禁止用青年队训练通道覆盖；对 U18 接管训练可能诱发 FM27 界面上下文切向青年队（默认关闭 `IncludeYouthTeams`）。
+- 对已在首发 11 人槽位（`0..10`）中的球员直接发送 `EventFmxSwapPlayers(InPossession=true)` 跨首发位交换，会只换有球位置而留下原无球分配导致阵型/角色交叉错位；必须先用一名一线队场下球员顶出目标槽位再落位。
 
 ## 变更与排错记录
+- **2026-12-30 | v0.8.2 修复首发跨槽互换导致的有球/无球错位与跳赛兜底洗阵容**
+  - **现象**：`APPLY TO SLOT 1` 后中前场 4 名球员有球/无球角色交叉错位（合并阵型图标歪斜）；按空格跳赛时 `Protect XI` 体检超时回退 `EventFmxQuickPick(true)` 把演化首发全部洗掉。
+  - **根因**：① 直接对首发槽位（`0..10`）间发送 `EventFmxSwapPlayers(InPossession=true)` 会触发 FM27 双阶段跨位错配；② `MatchSkipManager` 超时兜底误调全队重排 `EventFmxQuickPick` 且 80% 体力门槛在一周双赛过于严苛。
+  - **解法**：`TacticWriter` 在检测到目标首发位于另一首发槽位时，先以一线队场下替补顶出原槽位再落位；`MatchSkipManager` 开启 `Protect XI` 时兜底改发 `EventFmxQuickPickUnpickedOnly`、放宽体检超时并将赛前体力轮换线下调至 65%；实机日志验证 `Evicted ... to preserve IP/OOP pairing` 与 `Evolved XI Protection (kept=9, swapped=2)` 零错位零洗阵容通过。
+  - **关键文件**：`TacticWriter.cs`、`MatchSkipManager.cs`、`Plugin.cs`、`README.md`。
 - **2026-12-30 | v0.8.1 修复青年队串台跳转、按周死循环与手动战术落位误换主力**
   - **现象**：同步 U18 训练后点击「战术」跳转青年队且右上角下场比赛变为 U18 赛程；同一天时钟推进时 `AutoMaintain` 与防挖角反复触发；赛后手动点 `APPLY TO SLOT 1` 将主力换下并塞入 U18 球员。
   - **根因**：① `SniffSessionFromRef` 用 U18 训练通道覆盖了 `CurrentTeamUid`，且对 U18 接管训练会污染游戏当前球队上下文；② `OnManualScheduleEvent` 拦截自身未来日程事件且 `GetMondayOf` 保留了 `m_packedDate` 时分位，导致时钟每次推进都被误判换周；③ 手动应用战术误套用了比赛日 80% 体力门槛并漏存位置熟练度。

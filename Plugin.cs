@@ -22,7 +22,7 @@ namespace FM27Assistant
     {
         public const string PluginGuid = "com.april142521.fm27assistant";
         public const string PluginName = "FM27 Assistant";
-        public const string PluginVersion = "0.8.1";
+        public const string PluginVersion = "0.8.2";
 
         internal static ManualLogSource Logger;
         internal static GameInteropSubsystem LiveInterop;

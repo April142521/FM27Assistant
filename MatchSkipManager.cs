@@ -251,12 +251,14 @@ namespace FM27Assistant
                 {
                     Status = $"({source}) Checking fitness to protect Evolved XI...";
                     bool finished = false;
-                    Action executeRawQuickPick = () =>
+                    Action executeSafeFallbackQuickPick = () =>
                     {
                         try
                         {
-                            Plugin.LiveInterop.SendEvent((uint)InteropEventIDs.EventFmxQuickPick, resolvedTactic, FMProtocol.DynBool(true));
-                            Plugin.Logger?.LogInfo($"[MatchSkip] ({source}) Fallback EventFmxQuickPick(true) before Instant Result.");
+                            // Protect XI is ON: NEVER call EventFmxQuickPick (which wipes the entire evolved XI!).
+                            // Use EventFmxQuickPickUnpickedOnly so only missing slots & bench seats are filled.
+                            Plugin.LiveInterop.SendEvent((uint)InteropEventIDs.EventFmxQuickPickUnpickedOnly, resolvedTactic, FMProtocol.DynBool(true));
+                            Plugin.Logger?.LogInfo($"[MatchSkip] ({source}) Safe fallback EventFmxQuickPickUnpickedOnly(true) before Instant Result (preserving picked XI).");
                             BindChannelClient.Delay(0.35f, dispatchInstantResult);
                         }
                         catch { dispatchInstantResult(); }
@@ -265,7 +267,7 @@ namespace FM27Assistant
                     {
                         if (finished) return;
                         finished = true;
-                        executeRawQuickPick();
+                        executeSafeFallbackQuickPick();
                     };
 
                     var cachedSnap = (TacticManager.LastSnapshot != null && TacticManager.LastSnapshot.FirstTeamUid == Plugin.CurrentTeamUid)
@@ -273,22 +275,24 @@ namespace FM27Assistant
                         : null;
 
                     // Safety timeout so Spacebar skip NEVER hangs even if a binding read stalls
-                    BindChannelClient.Delay(cachedSnap != null ? 5.5f : 9.0f, runFallbackQuickPick);
+                    BindChannelClient.Delay(cachedSnap != null ? 8.5f : 12.0f, runFallbackQuickPick);
 
                     SquadReader.CaptureMatchdayAvailability(cachedSnap, TacticManager.IncludeYouthAndReserves, (liveSnap, err) =>
                     {
                         if (finished) return;
                         if (liveSnap == null || !string.IsNullOrEmpty(err))
                         {
-                            Plugin.Logger?.LogWarning($"[MatchSkip] Matchday availability read failed ({err}), falling back to QuickPick.");
+                            Plugin.Logger?.LogWarning($"[MatchSkip] Matchday availability read failed ({err}), falling back to UnpickedOnly.");
                             runFallbackQuickPick();
                             return;
                         }
 
-                        var res = TacticCore.MatchdayLineupResolver.Resolve(saved, liveSnap, TacticManager.IncludeYouthAndReserves, minConditionPct: 80);
+                        // Use 65% threshold so normal 2-match-week tiredness (68%-79%) keeps core starters on the pitch;
+                        // only genuinely injured, suspended, heavy-fatigue, or <65% exhausted starters are rotated.
+                        var res = TacticCore.MatchdayLineupResolver.Resolve(saved, liveSnap, TacticManager.IncludeYouthAndReserves, minConditionPct: 65);
                         if (!res.Valid)
                         {
-                            Plugin.Logger?.LogInfo("[MatchSkip] Saved evolved plan not applicable for current squad, falling back to QuickPick.");
+                            Plugin.Logger?.LogInfo("[MatchSkip] Saved evolved plan not applicable for current squad, falling back to UnpickedOnly.");
                             runFallbackQuickPick();
                             return;
                         }
@@ -302,12 +306,12 @@ namespace FM27Assistant
                         {
                             if (!ok)
                             {
-                                Plugin.Logger?.LogWarning($"[MatchSkip] ApplyMatchdayLineupOnly failed ({msg}), falling back to QuickPick.");
-                                executeRawQuickPick();
+                                Plugin.Logger?.LogWarning($"[MatchSkip] ApplyMatchdayLineupOnly failed ({msg}), falling back to UnpickedOnly.");
+                                executeSafeFallbackQuickPick();
                                 return;
                             }
                             BindChannelClient.Delay(0.25f, dispatchInstantResult);
-                        });
+                        }, liveSnap);
                     }, isCancelled: () => finished);
                 }
                 else

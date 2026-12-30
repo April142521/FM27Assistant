@@ -1,4 +1,4 @@
-# FM27 Assistant (`v0.8.1`)
+# FM27 Assistant (`v0.8.2`)
 
 专为 **Football Manager 27（Steam PC 版）全托管玩法** 打造的 BepInEx 6 (IL2CPP) 私人辅助 Mod。  
 基于 FM27 官方 `GameInteropSubsystem` / `SI.Bindable.Bindings` 通信协议与官方核武（IGE）通道实现，**无硬编码内存地址偏移**，抗小版本更新能力强。

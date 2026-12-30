@@ -422,7 +422,7 @@ namespace FM27Assistant
                         : (liveOrderedSlots[liveIdx] != null ? liveOrderedSlots[liveIdx].PlayerUid : 0);
                 }
 
-                ApplyMatchdayLineupInternal(tacticRef, orderedForLiveSlots, (ok, msg) =>
+                ApplyMatchdayLineupInternal(tacticRef, orderedForLiveSlots, snapshot, (ok, msg) =>
                 {
                     IsBusy = false;
                     Status = ok ? $"Applied tactic + XI ({tactic.SummaryLine})!" : $"Applied tactic (XI note: {msg})";
@@ -431,7 +431,7 @@ namespace FM27Assistant
             });
         }
 
-        public static void ApplyMatchdayLineupOnly(TacticReference tacticRef, int[] starterUidsByLiveSlot, Action<bool, string> onDone)
+        public static void ApplyMatchdayLineupOnly(TacticReference tacticRef, int[] starterUidsByLiveSlot, Action<bool, string> onDone, SquadSnapshot snapshot = null)
         {
             if (IsBusy)
             {
@@ -445,14 +445,14 @@ namespace FM27Assistant
             }
 
             IsBusy = true;
-            ApplyMatchdayLineupInternal(tacticRef, starterUidsByLiveSlot, (ok, msg) =>
+            ApplyMatchdayLineupInternal(tacticRef, starterUidsByLiveSlot, snapshot ?? TacticManager.LastSnapshot, (ok, msg) =>
             {
                 IsBusy = false;
                 onDone?.Invoke(ok, msg);
             });
         }
 
-        private static void ApplyMatchdayLineupInternal(TacticReference tacticRef, int[] starterUidsByLiveSlot, Action<bool, string> onDone)
+        private static void ApplyMatchdayLineupInternal(TacticReference tacticRef, int[] starterUidsByLiveSlot, SquadSnapshot snapshot, Action<bool, string> onDone)
         {
             if (Plugin.LiveInterop == null || tacticRef == null || starterUidsByLiveSlot == null || starterUidsByLiveSlot.Length < 11)
             {
@@ -468,8 +468,28 @@ namespace FM27Assistant
             {
                 var liveSlots = ParseLiveTacticSlots(tv);
                 var maskBySlot = new Dictionary<int, uint>();
+                var initialStarterUids = new HashSet<int>();
                 foreach (var ls in liveSlots)
+                {
                     maskBySlot[ls.TeamSelectionIndex] = ls.IpMask;
+                    if (ls.CurrentPlayerUid > 0) initialStarterUids.Add(ls.CurrentPlayerUid);
+                }
+
+                // Collect non-starter spare UIDs so any starter-to-starter move (0..10 -> 0..10) can evict
+                // via an off-pitch player first. Direct starter-to-starter EventFmxSwapPlayers(InPossession=true)
+                // swaps IP shirts without moving OOP assignments, crossing IP/OOP positions on the pitch!
+                var targetStarterSet = new HashSet<int>(starterUidsByLiveSlot.Where(u => u > 0));
+                var spareUids = new List<int>();
+                if (snapshot != null && snapshot.Players != null)
+                {
+                    foreach (var sp in snapshot.Players.OrderBy(p => p.Tier))
+                    {
+                        if (sp == null || sp.PersonUid <= 0 || sp.IsLoanedOut || sp.IsTrialist) continue;
+                        if (targetStarterSet.Contains(sp.PersonUid) || initialStarterUids.Contains(sp.PersonUid)) continue;
+                        if (!spareUids.Contains(sp.PersonUid)) spareUids.Add(sp.PersonUid);
+                    }
+                }
+                int spareCursor = 0;
 
                 var steps = new List<Action<Action>>();
                 for (int slot = 0; slot < 11; slot++)
@@ -503,11 +523,11 @@ namespace FM27Assistant
                                 if (FMProtocol.TryExtractInt(tsTv, out int parsedIdx))
                                     srcTsIdx = parsedIdx;
 
-                                Action<bool, Action> sendAndVerify = (includeNegIdx, afterCheck) =>
+                                Action<int, bool, Action> sendAndVerify = (effectiveSrcIdx, includeNegIdx, afterCheck) =>
                                 {
                                     try
                                     {
-                                        var payload = FMProtocol.BuildSwapPlayerIntoSlotPayload(personRef, srcTsIdx, ipMask, liveSlot, includeNegIdx);
+                                        var payload = FMProtocol.BuildSwapPlayerIntoSlotPayload(personRef, effectiveSrcIdx, ipMask, liveSlot, includeNegIdx);
                                         Plugin.LiveInterop.SendEvent((uint)InteropEventIDs.EventFmxSwapPlayers, tacticRef, payload);
                                     }
                                     catch (Exception ex)
@@ -525,10 +545,10 @@ namespace FM27Assistant
 
                                             if (afterUid == pUid)
                                             {
-                                                Plugin.Logger?.LogInfo($"[TacticWriter] PickXI Slot {liveSlot} (mask={ipMask}) <- Person {pUid} (from ts={srcTsIdx}) [VERIFIED after={afterUid}]");
+                                                Plugin.Logger?.LogInfo($"[TacticWriter] PickXI Slot {liveSlot} (mask={ipMask}) <- Person {pUid} (from ts={effectiveSrcIdx}) [VERIFIED after={afterUid}]");
                                                 afterCheck();
                                             }
-                                            else if (srcTsIdx < 0 && !includeNegIdx)
+                                            else if (effectiveSrcIdx < 0 && !includeNegIdx)
                                             {
                                                 // Retry once with explicit DragDropExtraData2 = -1 for unpicked players
                                                 try
@@ -551,14 +571,59 @@ namespace FM27Assistant
                                             }
                                             else
                                             {
-                                                Plugin.Logger?.LogWarning($"[TacticWriter] PickXI Slot {liveSlot} (mask={ipMask}) <- Person {pUid} (from ts={srcTsIdx}) mismatch: after={afterUid}");
+                                                Plugin.Logger?.LogWarning($"[TacticWriter] PickXI Slot {liveSlot} (mask={ipMask}) <- Person {pUid} (from ts={effectiveSrcIdx}) mismatch: after={afterUid}");
                                                 afterCheck();
                                             }
                                         }, 0.8f);
                                     });
                                 };
 
-                                sendAndVerify(false, next);
+                                // If target starter is currently in ANOTHER Starting XI slot (0..10), evict them off-pitch
+                                // via a spare non-starter first so FM27 never crosses IP vs OOP slot assignments!
+                                if (srcTsIdx >= 0 && srcTsIdx < 11 && srcTsIdx != liveSlot && spareUids.Count > 0)
+                                {
+                                    int spareUid = spareUids[spareCursor % spareUids.Count];
+                                    spareCursor++;
+                                    var spareRef = FMProtocol.BuildPersonRef(guid, spareUid);
+                                    var spareCtx = new Dictionary<string, TypedValue> { ["Person"] = FMProtocol.DynInteropRef(spareRef) };
+                                    uint srcMask = maskBySlot.TryGetValue(srcTsIdx, out uint sm) && sm > 0 ? sm : 0u;
+
+                                    BindChannelClient.ReadPropWithContext(tacticRef, "TeamSelectionIndexFromPlayer", spareCtx, spTsTv =>
+                                    {
+                                        int spTsIdx = -1;
+                                        if (FMProtocol.TryExtractInt(spTsTv, out int spParsed))
+                                            spTsIdx = spParsed;
+
+                                        if (spTsIdx < 0 || spTsIdx >= 11)
+                                        {
+                                            try
+                                            {
+                                                var evictPayload = FMProtocol.BuildSwapPlayerIntoSlotPayload(spareRef, spTsIdx, srcMask, srcTsIdx, includeNegativeSourceIdx: spTsIdx < 0);
+                                                Plugin.LiveInterop.SendEvent((uint)InteropEventIDs.EventFmxSwapPlayers, tacticRef, evictPayload);
+                                                Plugin.Logger?.LogInfo($"[TacticWriter] Evicted Person {pUid} from starter Slot {srcTsIdx} via spare {spareUid} (ts={spTsIdx}) to preserve IP/OOP pairing.");
+                                            }
+                                            catch { }
+
+                                            BindChannelClient.Delay(0.10f, () =>
+                                            {
+                                                BindChannelClient.ReadPropWithContext(tacticRef, "TeamSelectionIndexFromPlayer", personCtx, newTsTv =>
+                                                {
+                                                    int newSrcIdx = -1;
+                                                    if (FMProtocol.TryExtractInt(newTsTv, out int np)) newSrcIdx = np;
+                                                    sendAndVerify(newSrcIdx, false, next);
+                                                }, 0.8f);
+                                            });
+                                        }
+                                        else
+                                        {
+                                            sendAndVerify(srcTsIdx, false, next);
+                                        }
+                                    }, 0.8f);
+                                }
+                                else
+                                {
+                                    sendAndVerify(srcTsIdx, false, next);
+                                }
                             }, 0.8f);
                         }, 0.8f);
                     });
