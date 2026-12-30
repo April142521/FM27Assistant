@@ -540,10 +540,13 @@ namespace FM27Assistant
             if (youth != TacticManager.IncludeYouthAndReserves) { TacticManager.IncludeYouthAndReserves = youth; TacticManager.SaveConfig(); }
             y += 29f;
 
-            bool prot = HitToggle(new Rect(x, y, hw, 24f), TacticManager.PreserveEvolvedXiOnSkip, "Protect XI Skip");
+            bool prot = HitToggle(new Rect(x, y, tw, 24f), TacticManager.PreserveEvolvedXiOnSkip, "Protect XI");
             if (prot != TacticManager.PreserveEvolvedXiOnSkip) { TacticManager.PreserveEvolvedXiOnSkip = prot; TacticManager.SaveConfig(); }
 
-            if (HitButton(new Rect(x + hw + 8f, y, hw, 24f), $"Target Slot: {TacticManager.TargetTacticSlot} (Click)"))
+            bool meta = HitToggle(new Rect(x + tw + 6f, y, tw, 24f), TacticManager.UseMetaEngine, "FM27 Meta");
+            if (meta != TacticManager.UseMetaEngine) { TacticManager.UseMetaEngine = meta; TacticManager.SaveConfig(); }
+
+            if (HitButton(new Rect(x + (tw + 6f) * 2f, y, tw, 24f), $"Slot: {TacticManager.TargetTacticSlot} (Click)"))
             {
                 TacticManager.TargetTacticSlot = (TacticManager.TargetTacticSlot % 3) + 1;
                 TacticManager.SaveConfig();
@@ -578,7 +581,7 @@ namespace FM27Assistant
                     var oopDef = TacticCore.FormationCatalog.Get(sel.OopFormation);
                     GUI.Label(new Rect(x, y, w, 20f), $"IP: {ipDef?.DisplayName ?? sel.IpFormation.ToString()}  |  OOP: {oopDef?.DisplayName ?? sel.OopFormation.ToString()}");
                     y += 20f;
-                    GUI.Label(new Rect(x, y, w, 20f), $"Stars: {sel.StarsOnPitch}/{sel.TotalTrackedStars} | Youth: {sel.YouthPromotedCount} | Fit: {sel.AvgStarterFitPct:F1}% | {sel.Instructions.Mentality}");
+                    GUI.Label(new Rect(x, y, w, 20f), $"Stars: {sel.StarsOnPitch}/{sel.TotalTrackedStars} | Youth: {sel.YouthPromotedCount} | Fit: {sel.AvgStarterFitPct:F1}% | {(sel.UsedMetaEngine ? "Meta" : "Classic")} | {sel.Instructions.Mentality}");
                     y += 20f;
 
                     string tiLine1 = $"Def: {ShortOpt(sel.Instructions.Get(TacticCore.FmTeamInstruction.DefensiveLine))} / {ShortOpt(sel.Instructions.Get(TacticCore.FmTeamInstruction.PressingTrigger))} / {ShortOpt(sel.Instructions.Get(TacticCore.FmTeamInstruction.DefensiveTransition))}";

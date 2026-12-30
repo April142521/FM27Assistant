@@ -19,6 +19,7 @@ namespace FM27Assistant
 
         public static bool AllowAsymmetric = true;
         public static bool IncludeYouthAndReserves = true;
+        public static bool UseMetaEngine = true;
         public static bool PickXiOnApply = true;
         public static bool PreserveEvolvedXiOnSkip = true;
         public static int TargetTacticSlot = 1; // 1..3
@@ -51,6 +52,7 @@ namespace FM27Assistant
                     string v = line.Substring(eq + 1).Trim();
                     if (k == "AllowAsymmetric") bool.TryParse(v, out AllowAsymmetric);
                     else if (k == "IncludeYouthAndReserves") bool.TryParse(v, out IncludeYouthAndReserves);
+                    else if (k == "UseMetaEngine") bool.TryParse(v, out UseMetaEngine);
                     else if (k == "PickXiOnApply") bool.TryParse(v, out PickXiOnApply);
                     else if (k == "PreserveEvolvedXiOnSkip") bool.TryParse(v, out PreserveEvolvedXiOnSkip);
                     else if (k == "TargetTacticSlot" && int.TryParse(v, out int sl)) TargetTacticSlot = Math.Max(1, Math.Min(3, sl));
@@ -67,6 +69,7 @@ namespace FM27Assistant
                 sb.AppendLine("# FM27Assistant Tactic Evolver Config");
                 sb.AppendLine($"AllowAsymmetric={AllowAsymmetric}");
                 sb.AppendLine($"IncludeYouthAndReserves={IncludeYouthAndReserves}");
+                sb.AppendLine($"UseMetaEngine={UseMetaEngine}");
                 sb.AppendLine($"PickXiOnApply={PickXiOnApply}");
                 sb.AppendLine($"PreserveEvolvedXiOnSkip={PreserveEvolvedXiOnSkip}");
                 sb.AppendLine($"TargetTacticSlot={TargetTacticSlot}");
@@ -141,6 +144,7 @@ namespace FM27Assistant
             {
                 AllowAsymmetric = AllowAsymmetric,
                 IncludeYouthAndReserves = IncludeYouthAndReserves,
+                UseMetaEngine = UseMetaEngine,
                 Seed = seed
             };
             _evolveTask = Task.Run(() => TacticEvolver.Evolve(snap, opts));

@@ -8,6 +8,10 @@
 - 单改球员官方 IGE 的 CA（不超过 PA）后，FM27 引擎会在后续训练周期自然把盈余 CA 分配为真实属性成长，无需手改 49 项属性。
 
 ## 变更与排错记录
+- **2026-12-30 | v0.7.0 战术演化器升级 FM27 实测引擎模型（Meta Engine）**
+  - **变更**：基于 150 万+ 场跨战术 FM27 实测数据集校准外场评分（80% 实测引擎分 + 20% 角色差异化，含双速协同、双速×弹跳协同、12 项弱属性 `Cap12` 截断）与双阶段位置熟练度（`0.68:0.32` IP 主导、前场 ST/AMC 强约束、前场无球与后场单客串放宽、多人低熟练度叠加惩罚），新增 `5.Tactic` 面板 `FM27 Meta` 开关并在报告中展示 `速/爆/耐/跳`。
+  - **验证**：全部 50/50 项单元测试通过；对约克城 48 人实机快照离线验证 25ms 完成，自动换下低双速花瓶、首发均速 +0.40、均跳 +0.70。
+  - **关键文件**：`TacticCore/RoleWeightCatalog.cs`、`TacticCore/PlayerEvaluator.cs`、`TacticCore/TacticEvolver.cs`、`TacticCore/TacticModels.cs`、`TacticCore/MatchdayLineupResolver.cs`、`TacticCore/TacticReportFormatter.cs`、`TacticManager.cs`、`OverlayUI.cs`。
 - **2026-12-30 | v0.6.1 新增一线队 2× CA 成长并修复游戏日期抖动**
   - **现象**：直写球员 CA 叶子 `0:1,1:0,2:0,3:1,4:0` 时返回 `MaxValue=0` 被安全校验拦截；同时度假期间 `TrainingManager` 与成长扫描出现同周反复触发。
   - **根因**：① C++ 端仅在 `PlayerAttributeSections` 及其 4 级父节点被查询后才实例化叶子；② `TrainingManager.TryRefreshDateFromBindings()` 取了无序字典中首个含 `date`/`time` 的 `game:` 通道，混入了非当前日期通道。

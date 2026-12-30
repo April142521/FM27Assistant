@@ -187,14 +187,20 @@ namespace FM27Assistant.TacticCore
             public readonly int GkCount;
             public readonly int OutStart;
             public readonly int OutCount;
+            public readonly bool UseMetaEngine;
+            public readonly double IpWeight;
+            public readonly double OopWeight;
             public readonly double[][][] IpScores;  // [playerIdx][posIdx 1..24][roleIdx]
             public readonly double[][][] OopScores; // [playerIdx][posIdx 1..24][roleIdx]
 
-            public FastRoleCache(List<EvaluatedPlayer> gks, List<EvaluatedPlayer> outs)
+            public FastRoleCache(List<EvaluatedPlayer> gks, List<EvaluatedPlayer> outs, bool useMetaEngine)
             {
                 GkCount = gks.Count;
                 OutStart = gks.Count;
                 OutCount = outs.Count;
+                UseMetaEngine = useMetaEngine;
+                IpWeight = useMetaEngine ? 0.68 : 0.55;
+                OopWeight = useMetaEngine ? 0.32 : 0.45;
                 PoolPlayers = new List<EvaluatedPlayer>(GkCount + OutCount);
                 PoolPlayers.AddRange(gks);
                 PoolPlayers.AddRange(outs);
@@ -218,12 +224,12 @@ namespace FM27Assistant.TacticCore
 
                         var ipArr = new double[ipRoles.Count];
                         for (int r = 0; r < ipRoles.Count; r++)
-                            ipArr[r] = PlayerEvaluator.EvaluateIpRole(ev.Source, pos, ipRoles[r]);
+                            ipArr[r] = PlayerEvaluator.EvaluateIpRole(ev.Source, pos, ipRoles[r], useMetaEngine);
                         IpScores[pi][posI] = ipArr;
 
                         var oopArr = new double[oopRoles.Count];
                         for (int r = 0; r < oopRoles.Count; r++)
-                            oopArr[r] = PlayerEvaluator.EvaluateOopRole(ev.Source, pos, oopRoles[r]);
+                            oopArr[r] = PlayerEvaluator.EvaluateOopRole(ev.Source, pos, oopRoles[r], useMetaEngine);
                         OopScores[pi][posI] = oopArr;
                     }
                 }
@@ -305,7 +311,7 @@ namespace FM27Assistant.TacticCore
                 return result;
             }
 
-            var cache = new FastRoleCache(gks, outs);
+            var cache = new FastRoleCache(gks, outs, options.UseMetaEngine);
             int trackedStars = Math.Min(10, outs.Count);
             var legalPairs = FormationCatalog.GetLegalPairs(options.AllowAsymmetric);
             result.LegalPairsScreened = legalPairs.Count;
@@ -327,7 +333,7 @@ namespace FM27Assistant.TacticCore
                     for (int oi = 0; oi < outs.Count; oi++)
                     {
                         var ev = outs[oi];
-                        double combined = 0.55 * ev.BestIpByPos[ipPosI] + 0.45 * ev.BestOopByPos[oopPosI];
+                        double combined = cache.IpWeight * ev.BestIpByPos[ipPosI] + cache.OopWeight * ev.BestOopByPos[oopPosI];
                         double starW = ev.IntrinsicRank <= 3 ? 1.20 : 1.00;
                         costMatrix[slot - 1, oi] = combined * starW;
                     }
@@ -338,9 +344,10 @@ namespace FM27Assistant.TacticCore
 
                 var seed = new SeedEntry { Pair = pair };
                 seed.PlayerIdx[0] = 0; // Best GK
-                double weightedEffSum = 0.55 * gks[0].BestIpByPos[(int)FmPositionId.GK] + 0.45 * gks[0].BestOopByPos[(int)FmPositionId.GK];
+                double weightedEffSum = cache.IpWeight * gks[0].BestIpByPos[(int)FmPositionId.GK] + cache.OopWeight * gks[0].BestOopByPos[(int)FmPositionId.GK];
                 double weightDenom = 1.0;
                 double minStarterBest = double.MaxValue;
+                int lowFamCount = 0;
 
                 for (int slot = 1; slot <= 10; slot++)
                 {
@@ -350,11 +357,15 @@ namespace FM27Assistant.TacticCore
                     seed.PlayerIdx[slot] = cache.OutStart + oi;
 
                     var ev = outs[oi];
+                    var ipPos = pair.Ip.Slots[slot];
                     double w = ev.IntrinsicRank <= 3 ? 1.20 : 1.00;
-                    double combined = 0.55 * ev.BestIpByPos[(int)pair.Ip.Slots[slot]] + 0.45 * ev.BestOopByPos[(int)pair.Oop.Slots[slot]];
+                    double combined = cache.IpWeight * ev.BestIpByPos[(int)ipPos] + cache.OopWeight * ev.BestOopByPos[(int)pair.Oop.Slots[slot]];
                     weightedEffSum += combined * w;
                     weightDenom += w;
                     if (ev.BestScore < minStarterBest) minStarterBest = ev.BestScore;
+
+                    if (cache.UseMetaEngine && IsLowIpFamiliarity(ev.Source, ipPos))
+                        lowFamCount++;
                 }
 
                 double meanEff = weightedEffSum / weightDenom;
@@ -369,8 +380,9 @@ namespace FM27Assistant.TacticCore
                     }
                 }
 
+                double compoundFamPen = cache.UseMetaEngine ? ComputeLowFamCompoundPenalty(lowFamCount) * 0.35 : 0.0;
                 // Slight fluidity prior favoring natural transitions
-                seed.CoarseScore = meanEff - benchPenalty * 0.25 - pair.TotalSlotDistance * 0.12;
+                seed.CoarseScore = meanEff - benchPenalty * 0.25 - compoundFamPen - pair.TotalSlotDistance * 0.12;
                 allSeeds.Add(seed);
             }
 
@@ -851,6 +863,21 @@ namespace FM27Assistant.TacticCore
             return new SquadProfile(cbPace, xiPhys, xiTech, xiTack, xiDrib, fwdAir, fwdPace, tier, wideSlots);
         }
 
+        private static bool IsLowIpFamiliarity(SquadPlayer p, FmPositionId ipPos)
+        {
+            int fam = p.GetFamiliarity(ipPos);
+            return PlayerEvaluator.IsCriticalAttackPos(ipPos) ? fam < 16 : fam < 12;
+        }
+
+        // Empirical team-wide compounding penalty (Tests 050-057): 1 makeshift is fine, 3+ risks systemic drop
+        private static double ComputeLowFamCompoundPenalty(int lowFamCount)
+        {
+            if (lowFamCount <= 1) return 0.0;
+            if (lowFamCount == 2) return 1.5;
+            int excess = lowFamCount - 1;
+            return excess * excess * 1.6;
+        }
+
         private static void EvaluateGenome(Genome g, FastRoleCache cache, int trackedStars)
         {
             // 1. Starter Effective Ability (45%)
@@ -863,6 +890,7 @@ namespace FM27Assistant.TacticCore
             int boxThreatCount = 0;
             int poacherCount = 0;
             int ipCbCount = 0;
+            int lowFamCount = 0;
             bool hasOverlappingCb = false;
             bool leftWidth = false;
             bool rightWidth = false;
@@ -886,7 +914,7 @@ namespace FM27Assistant.TacticCore
 
                 double ipEff = cache.IpScores[pi][ipPosI][ipRi];
                 double oopEff = cache.OopScores[pi][oopPosI][oopRi];
-                double combined = 0.55 * ipEff + 0.45 * oopEff;
+                double combined = cache.IpWeight * ipEff + cache.OopWeight * oopEff;
 
                 double w = (s > 0 && ev.IntrinsicRank <= 3) ? 1.25 : 1.00;
                 weightedEff += combined * w;
@@ -895,6 +923,7 @@ namespace FM27Assistant.TacticCore
                 if (s > 0)
                 {
                     if (ev.BestScore < minStarterBest) minStarterBest = ev.BestScore;
+                    if (cache.UseMetaEngine && IsLowIpFamiliarity(ev.Source, ipPos)) lowFamCount++;
 
                     var ipMeta = RoleWeightCatalog.GetIpMeta(ipRoles[ipRi]);
                     var oopMeta = RoleWeightCatalog.GetOopMeta(oopRoles[oopRi]);
@@ -1002,8 +1031,10 @@ namespace FM27Assistant.TacticCore
             else if (highDefLine && gkOopMeta.IsLineGk) syn -= 6.0;
             else if (deepDefLine && (gkOopMeta.IsLineGk || !gkOopMeta.IsSweeperGk)) syn += 3.0;
 
-            // Transition fluidity prior
+            // Transition fluidity prior & empirical team-wide low-familiarity compounding guard
             syn -= g.Pair.TotalSlotDistance * 0.25;
+            if (cache.UseMetaEngine)
+                syn -= ComputeLowFamCompoundPenalty(lowFamCount);
             syn = Clamp100(syn);
 
             // 4. Squad-to-Team-Instruction Fit & FM27 Match-Engine Win Alignment (15%)
@@ -1179,6 +1210,7 @@ namespace FM27Assistant.TacticCore
             var slots = new EvolvedSlot[11];
             double effSum = 0.0;
             int youthCount = 0;
+            int lowFamCount = 0;
             var starterUidSet = new HashSet<int>();
 
             for (int s = 0; s < 11; s++)
@@ -1194,11 +1226,17 @@ namespace FM27Assistant.TacticCore
 
                 double ipEff = cache.IpScores[pi][(int)ipPos][ipRi];
                 double oopEff = cache.OopScores[pi][(int)oopPos][oopRi];
-                double comb = 0.55 * ipEff + 0.45 * oopEff;
+                double comb = cache.IpWeight * ipEff + cache.OopWeight * oopEff;
                 effSum += comb;
 
                 if (ev.Source.Tier != SquadTier.FirstTeam) youthCount++;
                 starterUidSet.Add(ev.Source.PersonUid);
+                if (s > 0 && IsLowIpFamiliarity(ev.Source, ipPos)) lowFamCount++;
+
+                var a = ev.Source.Attrs;
+                string attrsTag = s == 0
+                    ? $"反{a.Reflexes}/手{a.Handling}/制{a.AerialReach}"
+                    : $"{a.Pace}/{a.Acceleration}/{a.Stamina}/{a.JumpingReach}";
 
                 slots[s] = new EvolvedSlot
                 {
@@ -1212,7 +1250,10 @@ namespace FM27Assistant.TacticCore
                     OopRole = oopRoles[oopRi],
                     IpEff = Math.Round(ipEff, 1),
                     OopEff = Math.Round(oopEff, 1),
-                    CombinedEff = Math.Round(comb, 1)
+                    CombinedEff = Math.Round(comb, 1),
+                    IpFamiliarity = ev.Source.GetFamiliarity(ipPos),
+                    OopFamiliarity = ev.Source.GetFamiliarity(oopPos),
+                    MetaAttrsTag = attrsTag
                 };
             }
 
@@ -1249,15 +1290,27 @@ namespace FM27Assistant.TacticCore
             var gaps = slots
                 .OrderBy(x => x.CombinedEff)
                 .Take(2)
-                .Select(x => new RecruitmentGap
+                .Select(x =>
                 {
-                    TargetPos = x.IpPos,
-                    ProfileSummary = $"{x.IpPos} ({RoleWeightCatalog.GetIpMeta(x.IpRole).ShortName} / {RoleWeightCatalog.GetOopMeta(x.OopRole).ShortName})",
-                    CurrentWeakestScore = x.CombinedEff,
-                    EstimatedGain = Math.Round(Math.Max(0.0, topBench - x.CombinedEff) * 0.09, 1)
+                    string hint = "";
+                    if (x.SlotIndex > 0 && cache.UidToIdx.TryGetValue(x.PlayerUid, out int pi))
+                    {
+                        var a = cache.PoolPlayers[pi].Source.Attrs;
+                        if (a.Pace <= 11 || a.Acceleration <= 11) hint = " [双速短板]";
+                        else if (a.Stamina <= 11) hint = " [耐力短板]";
+                        else if (a.JumpingReach <= 10) hint = " [弹跳短板]";
+                    }
+                    return new RecruitmentGap
+                    {
+                        TargetPos = x.IpPos,
+                        ProfileSummary = $"{x.IpPos} ({RoleWeightCatalog.GetIpMeta(x.IpRole).ShortName} / {RoleWeightCatalog.GetOopMeta(x.OopRole).ShortName}){hint}",
+                        CurrentWeakestScore = x.CombinedEff,
+                        EstimatedGain = Math.Round(Math.Max(0.0, topBench - x.CombinedEff) * 0.09, 1)
+                    };
                 })
                 .ToList();
 
+            string modeTag = cache.UseMetaEngine ? "Meta" : "Classic";
             return new EvolvedTactic
             {
                 Rank = rank,
@@ -1274,9 +1327,11 @@ namespace FM27Assistant.TacticCore
                 StarsOnPitch = starsOnPitch,
                 TotalTrackedStars = trackedStars,
                 YouthPromotedCount = youthCount,
+                UsedMetaEngine = cache.UseMetaEngine,
+                LowFamiliarityCount = lowFamCount,
                 BenchedStars = benchedStars,
                 RecruitmentGaps = gaps,
-                SummaryLine = $"IP:{g.Pair.Ip.DisplayName} | OOP:{g.Pair.Oop.DisplayName} | Score:{g.TotalScore:F1} | Stars:{starsOnPitch}/{trackedStars}"
+                SummaryLine = $"[{modeTag}] IP:{g.Pair.Ip.DisplayName} | OOP:{g.Pair.Oop.DisplayName} | Score:{g.TotalScore:F1} | Stars:{starsOnPitch}/{trackedStars}"
             };
         }
 

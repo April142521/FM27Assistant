@@ -35,26 +35,29 @@ namespace FM27Assistant.TacticCore
                 var ipDef = FormationCatalog.Get(t.IpFormation);
                 var oopDef = FormationCatalog.Get(t.OopFormation);
                 sb.AppendLine("------------------------------------------------------------------------");
-                sb.AppendLine($"方案 #{t.Rank}  综合评分: {t.TotalScore:F2} / 100");
+                sb.AppendLine($"方案 #{t.Rank}  综合评分: {t.TotalScore:F2} / 100  [{(t.UsedMetaEngine ? "FM27实测引擎 Meta" : "经典角色权重 Classic")}]");
                 sb.AppendLine($"  有球阵型 (IP) : {ipDef?.DisplayName ?? t.IpFormation.ToString()}");
                 sb.AppendLine($"  无球阵型 (OOP): {oopDef?.DisplayName ?? t.OopFormation.ToString()}");
                 sb.AppendLine($"  分项得分      : 战力={t.StarterEffScore:F1} | 核心上场={t.StarPreservationScore:F1} ({t.StarsOnPitch}/{t.TotalTrackedStars}星) | 阵型协同={t.StructureSynergyScore:F1} | 指令匹配={t.TiFitScore:F1}");
-                sb.AppendLine($"  首发平均契合度: {t.AvgStarterFitPct:F1}% | 青训提拔人数: {t.YouthPromotedCount}");
+                sb.AppendLine($"  首发平均契合度: {t.AvgStarterFitPct:F1}% | 青训提拔人数: {t.YouthPromotedCount} | 客串/低熟练人数: {t.LowFamiliarityCount}");
                 sb.AppendLine($"  球队心态      : {ZhMentality(t.Instructions.Mentality)} ({t.Instructions.Mentality})");
                 sb.AppendLine();
 
                 sb.AppendLine("  【首发 11 人与双阶段角色 (Starting XI & Dual-Phase Roles)】");
-                sb.AppendLine("  槽位 | 球员                  | 有球站位 & 角色               | 无球站位 & 角色               | 有效分");
+                sb.AppendLine("  槽位 | 球员                  | 有球站位 & 角色               | 无球站位 & 角色               | 速/爆/耐/跳  | 有效分");
                 for (int i = 0; i < 11 && i < t.Slots.Length; i++)
                 {
                     var s = t.Slots[i];
                     var ipMeta = RoleWeightCatalog.GetIpMeta(s.IpRole);
                     var oopMeta = RoleWeightCatalog.GetOopMeta(s.OopRole);
                     string tag = s.PlayerTier == SquadTier.ReserveOrU21 ? " [U21]" : (s.PlayerTier == SquadTier.YouthU18 ? " [U18]" : "");
-                    string nameCol = (s.PlayerName + tag).PadRight(20);
+                    bool lowFam = i > 0 && (PlayerEvaluator.IsCriticalAttackPos(s.IpPos) ? s.IpFamiliarity < 16 : s.IpFamiliarity < 12);
+                    string famWarn = lowFam ? $" !熟{s.IpFamiliarity}" : "";
+                    string nameCol = (s.PlayerName + tag + famWarn).PadRight(20);
                     string ipCol = $"{s.IpPos,-4} {ipMeta?.ZhName ?? s.IpRole.ToString()} ({ipMeta?.ShortName})".PadRight(26);
                     string oopCol = $"{s.OopPos,-4} {oopMeta?.ZhName ?? s.OopRole.ToString()} ({oopMeta?.ShortName})".PadRight(26);
-                    sb.AppendLine($"   {i,2}  | {nameCol} | {ipCol} | {oopCol} | {s.CombinedEff,5:F1}");
+                    string attrCol = (s.MetaAttrsTag ?? "").PadRight(12);
+                    sb.AppendLine($"   {i,2}  | {nameCol} | {ipCol} | {oopCol} | {attrCol} | {s.CombinedEff,5:F1}");
                 }
                 sb.AppendLine();
 

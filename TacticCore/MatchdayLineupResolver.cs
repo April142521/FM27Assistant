@@ -105,8 +105,8 @@ namespace FM27Assistant.TacticCore
                     if (isGkSlot != candIsGk) continue;
 
                     double sc = slot != null
-                        ? PlayerEvaluator.EvaluateDualSlot(cand, slot.IpPos, slot.IpRole, slot.OopPos, slot.OopRole)
-                        : PlayerEvaluator.EvaluateSingle(cand).BestScore;
+                        ? PlayerEvaluator.EvaluateDualSlot(cand, slot.IpPos, slot.IpRole, slot.OopPos, slot.OopRole, savedState.UseMetaEngine)
+                        : PlayerEvaluator.EvaluateSingle(cand, savedState.UseMetaEngine).BestScore;
                     if (sc > bestScore)
                     {
                         bestScore = sc;
@@ -125,7 +125,7 @@ namespace FM27Assistant.TacticCore
                         if (isGkSlot && !candIsGk) continue;
 
                         double sc = (slot != null
-                            ? PlayerEvaluator.EvaluateDualSlot(cand, slot.IpPos, slot.IpRole, slot.OopPos, slot.OopRole)
+                            ? PlayerEvaluator.EvaluateDualSlot(cand, slot.IpPos, slot.IpRole, slot.OopPos, slot.OopRole, savedState.UseMetaEngine)
                             : 10.0) * (cand.ConditionPct / 100.0);
                         if (sc > bestScore)
                         {

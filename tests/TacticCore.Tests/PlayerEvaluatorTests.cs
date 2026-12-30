@@ -260,5 +260,100 @@ namespace FM27Assistant.TacticCore.Tests
             PlayerEvaluator.ApplyStatusFlag(transferListedText, flag: -1, ineligReason: 0, shortStr: "Lst", fullStr: "Transfer Listed");
             Assert.True(transferListedText.IsTransferListed);
         }
+
+        [Fact]
+        public void MetaEngine_PrioritizesPaceAccelStaminaJumping_OverCapped12TechnicalAttrs()
+        {
+            var metaMonster = TestSquadFactory.MakePlayer(1, "MetaMonster", 11, FmPositionId.MC);
+            metaMonster.Attrs.Pace = 16;
+            metaMonster.Attrs.Acceleration = 16;
+            metaMonster.Attrs.Stamina = 16;
+            metaMonster.Attrs.JumpingReach = 16;
+            metaMonster.Attrs.Anticipation = 14;
+            metaMonster.Attrs.Passing = 11;
+            metaMonster.Attrs.FirstTouch = 11;
+            metaMonster.Attrs.Technique = 11;
+            metaMonster.Attrs.Vision = 11;
+
+            var slowPlaymaker = TestSquadFactory.MakePlayer(2, "SlowPlaymaker", 12, FmPositionId.MC);
+            slowPlaymaker.Attrs.Pace = 10;
+            slowPlaymaker.Attrs.Acceleration = 10;
+            slowPlaymaker.Attrs.Stamina = 10;
+            slowPlaymaker.Attrs.JumpingReach = 8;
+            slowPlaymaker.Attrs.Passing = 18;
+            slowPlaymaker.Attrs.FirstTouch = 18;
+            slowPlaymaker.Attrs.Technique = 18;
+            slowPlaymaker.Attrs.Vision = 17;
+            slowPlaymaker.Attrs.Decisions = 16;
+            slowPlaymaker.Attrs.Teamwork = 17;
+            slowPlaymaker.Attrs.Flair = 18;
+
+            double metaMonsterScore = PlayerEvaluator.EvaluateIpRole(metaMonster, FmPositionId.MC, FmIpRole.CentralMidfielder, useMetaEngine: true);
+            double slowPlaymakerScore = PlayerEvaluator.EvaluateIpRole(slowPlaymaker, FmPositionId.MC, FmIpRole.CentralMidfielder, useMetaEngine: true);
+            Assert.True(metaMonsterScore > slowPlaymakerScore + 8.0,
+                $"Meta engine must strongly prefer physical monster ({metaMonsterScore:F1}) over slow technical playmaker ({slowPlaymakerScore:F1})");
+
+            // Verify ceiling-12 property on ComputeOutfieldMetaScore: raising the 12 floor attrs from 12 -> 20 adds 0.0
+            var base12 = new PlayerAttributes
+            {
+                Passing = 12, FirstTouch = 12, Technique = 12, Tackling = 12,
+                Marking = 12, Positioning = 12, Heading = 12, Crossing = 12,
+                OffTheBall = 12, Teamwork = 12, Bravery = 12, Aggression = 12, Flair = 12
+            };
+            var capped20 = new PlayerAttributes
+            {
+                Passing = 20, FirstTouch = 20, Technique = 20, Tackling = 20,
+                Marking = 20, Positioning = 20, Heading = 20, Crossing = 20,
+                OffTheBall = 20, Teamwork = 20, Bravery = 20, Aggression = 20, Flair = 20
+            };
+            var dropped6 = new PlayerAttributes
+            {
+                Passing = 6, FirstTouch = 6, Technique = 6, Tackling = 6,
+                Marking = 6, Positioning = 6, Heading = 6, Crossing = 6,
+                OffTheBall = 6, Teamwork = 6, Bravery = 6, Aggression = 6
+            };
+            double s12 = RoleWeightCatalog.ComputeOutfieldMetaScore(base12);
+            double s20 = RoleWeightCatalog.ComputeOutfieldMetaScore(capped20);
+            double s6 = RoleWeightCatalog.ComputeOutfieldMetaScore(dropped6);
+            Assert.Equal(s12, s20, 6);
+            Assert.True(s12 > s6 + 1.5, $"Floor attrs below 12 should still penalize ({s12:F2} vs {s6:F2})");
+        }
+
+        [Fact]
+        public void MetaEngine_PaceOutweighsAccel_AndBalancedPaceAccelBeatsLopsided()
+        {
+            var highPace = new PlayerAttributes { Pace = 17, Acceleration = 12 };
+            var highAccel = new PlayerAttributes { Pace = 12, Acceleration = 17 };
+            Assert.True(RoleWeightCatalog.ComputeOutfieldMetaScore(highPace) > RoleWeightCatalog.ComputeOutfieldMetaScore(highAccel));
+
+            var balanced14 = new PlayerAttributes { Pace = 14, Acceleration = 14 };
+            var lopsided16_10 = new PlayerAttributes { Pace = 16, Acceleration = 10 };
+            var lopsided10_16 = new PlayerAttributes { Pace = 10, Acceleration = 16 };
+            Assert.True(RoleWeightCatalog.ComputeOutfieldMetaScore(balanced14) > RoleWeightCatalog.ComputeOutfieldMetaScore(lopsided16_10));
+            Assert.True(RoleWeightCatalog.ComputeOutfieldMetaScore(balanced14) > RoleWeightCatalog.ComputeOutfieldMetaScore(lopsided10_16));
+        }
+
+        [Fact]
+        public void MetaPosFactor_EnforcesCriticalAttackIp_AndRelaxesOopAndDefenderFlex()
+        {
+            // ST / AMC IP must penalize low familiarity heavily
+            Assert.Equal(1.00, PlayerEvaluator.GetIpPosFactor(16, false, FmPositionId.ST, useMetaEngine: true), 4);
+            Assert.True(PlayerEvaluator.GetIpPosFactor(1, false, FmPositionId.ST, useMetaEngine: true) <= 0.50);
+            Assert.True(PlayerEvaluator.GetIpPosFactor(1, false, FmPositionId.AMC, useMetaEngine: true) <= 0.50);
+
+            // Defender & Midfield single makeshift is much gentler; floor at 12 is 1.00
+            Assert.Equal(1.00, PlayerEvaluator.GetIpPosFactor(12, false, FmPositionId.DC, useMetaEngine: true), 4);
+            Assert.Equal(1.00, PlayerEvaluator.GetIpPosFactor(12, false, FmPositionId.DMC, useMetaEngine: true), 4);
+            Assert.True(PlayerEvaluator.GetIpPosFactor(1, false, FmPositionId.DL, useMetaEngine: true) >= 0.85);
+
+            // Forward / Winger OOP familiarity is virtually penalty-free
+            Assert.True(PlayerEvaluator.GetOopPosFactor(1, false, FmPositionId.ST, useMetaEngine: true) >= 0.96);
+            Assert.True(PlayerEvaluator.GetOopPosFactor(1, false, FmPositionId.ML, useMetaEngine: true) >= 0.96);
+            Assert.True(PlayerEvaluator.GetOopPosFactor(1, false, FmPositionId.AMR, useMetaEngine: true) >= 0.96);
+
+            // GK <-> Outfield remains strictly 0.0
+            Assert.Equal(0.0, PlayerEvaluator.GetIpPosFactor(20, true, FmPositionId.ST, useMetaEngine: true), 4);
+            Assert.Equal(0.0, PlayerEvaluator.GetOopPosFactor(20, false, FmPositionId.GK, useMetaEngine: true), 4);
+        }
     }
 }

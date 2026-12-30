@@ -25,12 +25,14 @@ namespace FM27Assistant.TacticCore
         public bool PrefersSameFoot { get; }
         public int LaneOffset { get; } // -1 tuck inside, 0 hold lane, +1 push wider
         public Func<PlayerAttributes, double> ScoreFn { get; }
+        public Func<PlayerAttributes, double> MetaScoreFn { get; }
 
         public IpRoleMeta(
             FmIpRole role, string shortName, string zhName,
             bool isRestDefense, bool isCreator, bool isBoxThreat, bool providesWidth,
             bool prefersInvertedFoot, bool prefersSameFoot, int laneOffset,
-            Func<PlayerAttributes, double> scoreFn)
+            Func<PlayerAttributes, double> scoreFn,
+            Func<PlayerAttributes, double> metaScoreFn = null)
         {
             Role = role;
             ShortName = shortName;
@@ -43,6 +45,7 @@ namespace FM27Assistant.TacticCore
             PrefersSameFoot = prefersSameFoot;
             LaneOffset = laneOffset;
             ScoreFn = scoreFn;
+            MetaScoreFn = metaScoreFn ?? scoreFn;
         }
     }
 
@@ -56,11 +59,13 @@ namespace FM27Assistant.TacticCore
         public bool IsSweeperGk { get; }
         public bool IsLineGk { get; }
         public Func<PlayerAttributes, double> ScoreFn { get; }
+        public Func<PlayerAttributes, double> MetaScoreFn { get; }
 
         public OopRoleMeta(
             FmOopRole role, string shortName, string zhName,
             bool isAggressivePresser, bool isCoverOrScreen, bool isSweeperGk, bool isLineGk,
-            Func<PlayerAttributes, double> scoreFn)
+            Func<PlayerAttributes, double> scoreFn,
+            Func<PlayerAttributes, double> metaScoreFn = null)
         {
             Role = role;
             ShortName = shortName;
@@ -70,6 +75,7 @@ namespace FM27Assistant.TacticCore
             IsSweeperGk = isSweeperGk;
             IsLineGk = isLineGk;
             ScoreFn = scoreFn;
+            MetaScoreFn = metaScoreFn ?? scoreFn;
         }
     }
 
@@ -104,7 +110,88 @@ namespace FM27Assistant.TacticCore
             return OopMetaMap.TryGetValue(role, out var m) ? m : null;
         }
 
-        // FM27 Match-Engine high-impact baselines (scaled 0..100)
+        // Concave marginal curve (downgrade hurts more than upgrade helps; L1=0, L12=0.66, L20=1.0)
+        private static double Concave(double v)
+        {
+            double c = v < 1.0 ? 1.0 : (v > 20.0 ? 20.0 : v);
+            return Math.Pow((c - 1.0) / 19.0, 0.76);
+        }
+
+        private static double Linear20(double v)
+        {
+            double c = v < 1.0 ? 1.0 : (v > 20.0 ? 20.0 : v);
+            return (c - 1.0) / 19.0;
+        }
+
+        // WorkRate threshold curve (captures bulk of gain by L4..L12, saturates near 17)
+        private static double WorkRateCurve(int v)
+        {
+            double c = v < 1 ? 1.0 : (v > 17 ? 17.0 : (double)v);
+            return Math.Pow((c - 1.0) / 16.0, 0.55);
+        }
+
+        // Capped-at-12 floor curve for the 12 empirical "ceiling-12" attributes (zero gain above 12)
+        private static double Cap12(int v)
+        {
+            double c = v < 1 ? 1.0 : (v > 12 ? 12.0 : (double)v);
+            return (c - 1.0) / 11.0;
+        }
+
+        /// <summary>
+        /// Empirical FM27 Match-Engine outfield win-impact score (0..100), calibrated to the 5-tactic
+        /// 1.5M+ match dataset (r=0.962-0.975): Pace (1.48x Accel) > Accel > Stamina > JumpingReach
+        /// > Anticipation > Concentration ~ Strength > Balance > WorkRate > Dribbling/Finishing,
+        /// with Pace*Accel synergy, Speed*Jumping mid-range synergy, and 12 ceiling-12 floor attrs.
+        /// </summary>
+        public static double ComputeOutfieldMetaScore(PlayerAttributes a)
+        {
+            if (a == null) return 0.0;
+
+            double weakFoot = Math.Min(a.LeftFoot, a.RightFoot);
+            double uPace = Concave(a.Pace);
+            double uAcc = Concave(a.Acceleration);
+
+            double num =
+                54.0 * uPace +
+                38.0 * uAcc +
+                31.3 * Concave(a.Stamina) +
+                25.6 * Linear20(a.JumpingReach) +
+                19.9 * Concave(a.Anticipation) +
+                15.9 * Linear20(a.Concentration) +
+                15.6 * Concave(a.Strength) +
+                12.5 * Concave(a.Balance) +
+                10.2 * WorkRateCurve(a.WorkRate) +
+                 9.0 * Concave(a.Dribbling) +
+                 8.4 * Concave(a.Finishing) +
+                 6.8 * Concave(a.Determination) +
+                 6.6 * Concave(a.LongShots) +
+                 6.6 * Concave(a.Agility) +
+                 5.5 * Concave(a.Composure) +
+                 5.2 * Concave(weakFoot) +
+                 3.9 * Concave(a.Vision) +
+                 3.7 * Concave(a.Decisions);
+
+            // 12 ceiling-12 floor attributes (Sheet 8: +13.3pp L1->L12, ~0pp L12->L20)
+            double floor12 =
+                Cap12(a.Passing) + Cap12(a.FirstTouch) + Cap12(a.Technique) + Cap12(a.Tackling) +
+                Cap12(a.Marking) + Cap12(a.Positioning) + Cap12(a.Heading) + Cap12(a.Crossing) +
+                Cap12(a.OffTheBall) + Cap12(a.Teamwork) + Cap12(a.Bravery) + Cap12(a.Aggression);
+            num += 13.3 * (floor12 / 12.0);
+
+            // Verified positive synergies: Pace x Accel (Sheet 15) and Speed x JumpingReach (Sheet 14)
+            double paceAccSyn = Math.Min(uPace, uAcc) * Math.Max(uPace, uAcc);
+            double spdAvg = 0.55 * a.Pace + 0.45 * a.Acceleration;
+            double uSpd = Concave(spdAvg);
+            double uJmp = Linear20(a.JumpingReach);
+            double spdJmpSyn = Math.Min(uSpd, uJmp) * Math.Max(uSpd, uJmp);
+
+            num += 18.0 * paceAccSyn + 10.0 * spdJmpSyn;
+
+            // Sum of all max weights = 310.0
+            return Clamp100((num / 310.0) * 100.0);
+        }
+
+        // Classic FM27 Match-Engine high-impact baseline (scaled 0..100)
         private static double OutfieldEngineBaseline(PlayerAttributes a)
         {
             double sum =
@@ -122,7 +209,7 @@ namespace FM27Assistant.TacticCore
             return Clamp100((sum / (9.0 * 20.0)) * 100.0);
         }
 
-        private static double WeightedRoleScore(PlayerAttributes a, bool isGk, int[] keyVals, int[] prefVals)
+        private static double WeightedRoleScore(PlayerAttributes a, bool isGk, int[] keyVals, int[] prefVals, bool useMetaEngine)
         {
             double num = 0.0;
             double den = 0.0;
@@ -130,28 +217,39 @@ namespace FM27Assistant.TacticCore
             for (int i = 0; i < prefVals.Length; i++) { num += prefVals[i] * 1.5; den += 1.5; }
 
             double rolePart = den > 0.0 ? (num / (den * 20.0)) * 100.0 : 50.0;
-            double basePart = isGk ? GkEngineBaseline(a) : OutfieldEngineBaseline(a);
-            // 78% role-specific attributes + 22% FM27 match-engine physical/mental impact baseline
-            return Clamp100(rolePart * 0.78 + basePart * 0.22);
+            if (isGk)
+            {
+                return Clamp100(rolePart * 0.78 + GkEngineBaseline(a) * 0.22);
+            }
+            if (useMetaEngine)
+            {
+                // 80% empirical FM27 win-impact engine model + 20% role-specific differentiation
+                return Clamp100(ComputeOutfieldMetaScore(a) * 0.80 + rolePart * 0.20);
+            }
+            return Clamp100(rolePart * 0.78 + OutfieldEngineBaseline(a) * 0.22);
         }
 
         private static double Clamp100(double v) => v < 0.0 ? 0.0 : (v > 100.0 ? 100.0 : v);
 
-        private static Func<PlayerAttributes, double> GkFn(Func<PlayerAttributes, (int[] Key, int[] Pref)> sel)
+        private static (Func<PlayerAttributes, double> Classic, Func<PlayerAttributes, double> Meta) GkFn(Func<PlayerAttributes, (int[] Key, int[] Pref)> sel)
         {
-            return a => { var p = sel(a); return WeightedRoleScore(a, true, p.Key, p.Pref); };
+            Func<PlayerAttributes, double> fn = a => { var p = sel(a); return WeightedRoleScore(a, true, p.Key, p.Pref, false); };
+            return (fn, fn);
         }
 
-        private static Func<PlayerAttributes, double> OutFn(Func<PlayerAttributes, (int[] Key, int[] Pref)> sel)
+        private static (Func<PlayerAttributes, double> Classic, Func<PlayerAttributes, double> Meta) OutFn(Func<PlayerAttributes, (int[] Key, int[] Pref)> sel)
         {
-            return a => { var p = sel(a); return WeightedRoleScore(a, false, p.Key, p.Pref); };
+            return (
+                a => { var p = sel(a); return WeightedRoleScore(a, false, p.Key, p.Pref, false); },
+                a => { var p = sel(a); return WeightedRoleScore(a, false, p.Key, p.Pref, true); }
+            );
         }
 
         private static Dictionary<FmIpRole, IpRoleMeta> BuildIpMeta()
         {
             var d = new Dictionary<FmIpRole, IpRoleMeta>();
-            void Add(FmIpRole r, string sn, string zh, bool rest, bool cre, bool box, bool wid, bool invF, bool sameF, int laneOff, Func<PlayerAttributes, double> fn)
-                => d[r] = new IpRoleMeta(r, sn, zh, rest, cre, box, wid, invF, sameF, laneOff, fn);
+            void Add(FmIpRole r, string sn, string zh, bool rest, bool cre, bool box, bool wid, bool invF, bool sameF, int laneOff, (Func<PlayerAttributes, double> Classic, Func<PlayerAttributes, double> Meta) fns)
+                => d[r] = new IpRoleMeta(r, sn, zh, rest, cre, box, wid, invF, sameF, laneOff, fns.Classic, fns.Meta);
 
             // Goalkeepers (3)
             Add(FmIpRole.Goalkeeper, "GK", "门将", true, false, false, false, false, false, 0,
@@ -321,8 +419,8 @@ namespace FM27Assistant.TacticCore
         private static Dictionary<FmOopRole, OopRoleMeta> BuildOopMeta()
         {
             var d = new Dictionary<FmOopRole, OopRoleMeta>();
-            void Add(FmOopRole r, string sn, string zh, bool press, bool cover, bool sweepGk, bool lineGk, Func<PlayerAttributes, double> fn)
-                => d[r] = new OopRoleMeta(r, sn, zh, press, cover, sweepGk, lineGk, fn);
+            void Add(FmOopRole r, string sn, string zh, bool press, bool cover, bool sweepGk, bool lineGk, (Func<PlayerAttributes, double> Classic, Func<PlayerAttributes, double> Meta) fns)
+                => d[r] = new OopRoleMeta(r, sn, zh, press, cover, sweepGk, lineGk, fns.Classic, fns.Meta);
 
             // GK (3)
             Add(FmOopRole.OPGoalkeeper, "OP-GK", "标准门将", false, false, false, false,

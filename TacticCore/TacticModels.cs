@@ -500,6 +500,7 @@ namespace FM27Assistant.TacticCore
     {
         public bool AllowAsymmetric { get; set; } = true;
         public bool IncludeYouthAndReserves { get; set; } = true;
+        public bool UseMetaEngine { get; set; } = true;
         public int Seed { get; set; } = 20261225;
         public int Generations { get; set; } = 35;
         public int PopulationSize { get; set; } = 60;
@@ -542,6 +543,9 @@ namespace FM27Assistant.TacticCore
         public double IpEff { get; set; }
         public double OopEff { get; set; }
         public double CombinedEff { get; set; }
+        public int IpFamiliarity { get; set; }
+        public int OopFamiliarity { get; set; }
+        public string MetaAttrsTag { get; set; } = "";
     }
 
     public sealed class BenchedStarInfo
@@ -579,6 +583,8 @@ namespace FM27Assistant.TacticCore
         public int StarsOnPitch { get; set; }
         public int TotalTrackedStars { get; set; }
         public int YouthPromotedCount { get; set; }
+        public bool UsedMetaEngine { get; set; } = true;
+        public int LowFamiliarityCount { get; set; }
 
         public List<BenchedStarInfo> BenchedStars { get; set; } = new List<BenchedStarInfo>();
         public List<RecruitmentGap> RecruitmentGaps { get; set; } = new List<RecruitmentGap>();
@@ -590,6 +596,7 @@ namespace FM27Assistant.TacticCore
         public int ClubUid { get; set; }
         public int TeamUid { get; set; }
         public int TacticSlot { get; set; } = 1;
+        public bool UseMetaEngine { get; set; } = true;
         public FmFormation IpFormation { get; set; }
         public FmFormation OopFormation { get; set; }
         public EvolvedSlot[] Slots { get; set; } = new EvolvedSlot[11];
@@ -615,7 +622,10 @@ namespace FM27Assistant.TacticCore
                     OopRole = s.OopRole,
                     IpEff = s.IpEff,
                     OopEff = s.OopEff,
-                    CombinedEff = s.CombinedEff
+                    CombinedEff = s.CombinedEff,
+                    IpFamiliarity = s.IpFamiliarity,
+                    OopFamiliarity = s.OopFamiliarity,
+                    MetaAttrsTag = s.MetaAttrsTag
                 };
             }
             return new EvolvedTacticState
@@ -623,6 +633,7 @@ namespace FM27Assistant.TacticCore
                 ClubUid = clubUid,
                 TeamUid = teamUid,
                 TacticSlot = slot,
+                UseMetaEngine = tactic.UsedMetaEngine,
                 IpFormation = tactic.IpFormation,
                 OopFormation = tactic.OopFormation,
                 Slots = copySlots,

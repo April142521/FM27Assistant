@@ -55,6 +55,84 @@ namespace FM27Assistant.TacticCore
             return 0.35; // Makeshift (0..4)
         }
 
+        public static bool IsCriticalAttackPos(FmPositionId pos)
+        {
+            return pos == FmPositionId.STL || pos == FmPositionId.ST || pos == FmPositionId.STR ||
+                   pos == FmPositionId.AMCL || pos == FmPositionId.AMC || pos == FmPositionId.AMCR;
+        }
+
+        private static bool IsWideAttackPos(FmPositionId pos)
+        {
+            return pos == FmPositionId.AML || pos == FmPositionId.AMR;
+        }
+
+        private static bool IsDefenderPos(FmPositionId pos)
+        {
+            return pos == FmPositionId.DR || pos == FmPositionId.DCR || pos == FmPositionId.DC ||
+                   pos == FmPositionId.DCL || pos == FmPositionId.DL ||
+                   pos == FmPositionId.WBR || pos == FmPositionId.WBL;
+        }
+
+        /// <summary>
+        /// Empirical FM27 In-Possession position familiarity factor (calibrated to Tests 050-057):
+        /// ST/AMC IP are critical (-5..-11pp at fam 1; floor >=16), AML/AMR IP are important (-3.8..-5.8pp),
+        /// while MC/DM (floor 12) and defenders (CB/FB/WB) incur minimal single-player loss (-0.1..-2.5pp).
+        /// </summary>
+        public static double GetIpPosFactor(int familiarity, bool playerIsGk, FmPositionId pos, bool useMetaEngine)
+        {
+            if (!useMetaEngine || playerIsGk || pos == FmPositionId.GK || pos == FmPositionId.None)
+                return GetPosFactor(familiarity, playerIsGk, pos);
+
+            if (IsCriticalAttackPos(pos))
+            {
+                if (familiarity >= 16) return 1.00;
+                if (familiarity >= 14) return 0.94;
+                if (familiarity >= 12) return 0.88;
+                if (familiarity >= 9) return 0.76;
+                if (familiarity >= 5) return 0.62;
+                return 0.48;
+            }
+            if (IsWideAttackPos(pos))
+            {
+                if (familiarity >= 15) return 1.00;
+                if (familiarity >= 12) return 0.95;
+                if (familiarity >= 9) return 0.88;
+                if (familiarity >= 5) return 0.80;
+                return 0.72;
+            }
+            if (IsDefenderPos(pos))
+            {
+                if (familiarity >= 12) return 1.00;
+                if (familiarity >= 9) return 0.96;
+                if (familiarity >= 5) return 0.92;
+                return 0.88;
+            }
+            // Central / Defensive Midfield & Wide Midfield (practical floor = 12)
+            if (familiarity >= 12) return 1.00;
+            if (familiarity >= 9) return 0.95;
+            if (familiarity >= 5) return 0.89;
+            return 0.84;
+        }
+
+        /// <summary>
+        /// Empirical FM27 Out-of-Possession position familiarity factor (calibrated to Tests 050-057):
+        /// Forward/winger OOP familiarity has negligible impact (-0.6..+2.6pp); deep mid/defender OOP is mild.
+        /// </summary>
+        public static double GetOopPosFactor(int familiarity, bool playerIsGk, FmPositionId pos, bool useMetaEngine)
+        {
+            if (!useMetaEngine || playerIsGk || pos == FmPositionId.GK || pos == FmPositionId.None)
+                return GetPosFactor(familiarity, playerIsGk, pos);
+
+            if (IsCriticalAttackPos(pos) || IsWideAttackPos(pos) || pos == FmPositionId.ML || pos == FmPositionId.MR)
+            {
+                return familiarity >= 9 ? 1.00 : 0.97;
+            }
+            if (familiarity >= 12) return 1.00;
+            if (familiarity >= 8) return 0.96;
+            if (familiarity >= 4) return 0.92;
+            return 0.88;
+        }
+
         public static double GetFootMod(PlayerAttributes a, FmPositionId pos, IpRoleMeta meta)
         {
             if (a == null || meta == null) return 1.0;
@@ -87,42 +165,42 @@ namespace FM27Assistant.TacticCore
             return mod;
         }
 
-        public static double EvaluateIpRole(SquadPlayer player, FmPositionId pos, FmIpRole role)
+        public static double EvaluateIpRole(SquadPlayer player, FmPositionId pos, FmIpRole role, bool useMetaEngine = false)
         {
             if (player == null || player.Attrs == null) return 0.0;
             bool isGk = IsNaturalGoalkeeper(player);
-            double posFactor = GetPosFactor(player.GetFamiliarity(pos), isGk, pos);
+            double posFactor = GetIpPosFactor(player.GetFamiliarity(pos), isGk, pos, useMetaEngine);
             if (posFactor <= 0.0) return 0.0;
 
             var meta = RoleWeightCatalog.GetIpMeta(role);
             if (meta == null) return 0.0;
 
-            double raw = meta.ScoreFn(player.Attrs);
+            double raw = useMetaEngine ? meta.MetaScoreFn(player.Attrs) : meta.ScoreFn(player.Attrs);
             double footMod = GetFootMod(player.Attrs, pos, meta);
             double res = raw * posFactor * footMod;
             return double.IsNaN(res) ? 0.0 : Math.Min(100.0, Math.Max(0.0, res));
         }
 
-        public static double EvaluateOopRole(SquadPlayer player, FmPositionId pos, FmOopRole role)
+        public static double EvaluateOopRole(SquadPlayer player, FmPositionId pos, FmOopRole role, bool useMetaEngine = false)
         {
             if (player == null || player.Attrs == null) return 0.0;
             bool isGk = IsNaturalGoalkeeper(player);
-            double posFactor = GetPosFactor(player.GetFamiliarity(pos), isGk, pos);
+            double posFactor = GetOopPosFactor(player.GetFamiliarity(pos), isGk, pos, useMetaEngine);
             if (posFactor <= 0.0) return 0.0;
 
             var meta = RoleWeightCatalog.GetOopMeta(role);
             if (meta == null) return 0.0;
 
-            double raw = meta.ScoreFn(player.Attrs);
+            double raw = useMetaEngine ? meta.MetaScoreFn(player.Attrs) : meta.ScoreFn(player.Attrs);
             double res = raw * posFactor;
             return double.IsNaN(res) ? 0.0 : Math.Min(100.0, Math.Max(0.0, res));
         }
 
-        public static double EvaluateDualSlot(SquadPlayer player, FmPositionId ipPos, FmIpRole ipRole, FmPositionId oopPos, FmOopRole oopRole)
+        public static double EvaluateDualSlot(SquadPlayer player, FmPositionId ipPos, FmIpRole ipRole, FmPositionId oopPos, FmOopRole oopRole, bool useMetaEngine = false)
         {
-            double ip = EvaluateIpRole(player, ipPos, ipRole);
-            double oop = EvaluateOopRole(player, oopPos, oopRole);
-            return 0.55 * ip + 0.45 * oop;
+            double ip = EvaluateIpRole(player, ipPos, ipRole, useMetaEngine);
+            double oop = EvaluateOopRole(player, oopPos, oopRole, useMetaEngine);
+            return useMetaEngine ? (0.68 * ip + 0.32 * oop) : (0.55 * ip + 0.45 * oop);
         }
 
         public static List<SquadPlayer> DeduplicatePlayers(IEnumerable<SquadPlayer> rawPlayers)
@@ -235,8 +313,9 @@ namespace FM27Assistant.TacticCore
                 if (primaryOut.Count < 14) Refill(fallbackOtherContracted, false);
             }
 
-            pool.Goalkeepers = primaryGk.Select(EvaluateSingle).OrderByDescending(e => e.BestScore).ThenBy(e => e.Source.PersonUid).ToList();
-            pool.Outfielders = primaryOut.Select(EvaluateSingle).OrderByDescending(e => e.BestScore).ThenBy(e => e.Source.PersonUid).ToList();
+            bool useMeta = options.UseMetaEngine;
+            pool.Goalkeepers = primaryGk.Select(p => EvaluateSingle(p, useMeta)).OrderByDescending(e => e.BestScore).ThenBy(e => e.Source.PersonUid).ToList();
+            pool.Outfielders = primaryOut.Select(p => EvaluateSingle(p, useMeta)).OrderByDescending(e => e.BestScore).ThenBy(e => e.Source.PersonUid).ToList();
 
             for (int i = 0; i < pool.Goalkeepers.Count; i++) pool.Goalkeepers[i].IntrinsicRank = i + 1;
             for (int i = 0; i < pool.Outfielders.Count; i++) pool.Outfielders[i].IntrinsicRank = i + 1;
@@ -244,7 +323,7 @@ namespace FM27Assistant.TacticCore
             return pool;
         }
 
-        public static EvaluatedPlayer EvaluateSingle(SquadPlayer p)
+        public static EvaluatedPlayer EvaluateSingle(SquadPlayer p, bool useMetaEngine = false)
         {
             bool isGk = IsNaturalGoalkeeper(p);
             var ev = new EvaluatedPlayer
@@ -266,6 +345,8 @@ namespace FM27Assistant.TacticCore
 
             double bestIntrinsic = -1.0;
             FmPositionId bestPos = isGk ? FmPositionId.GK : FmPositionId.MC;
+            double ipW = useMetaEngine ? 0.68 : 0.55;
+            double oopW = useMetaEngine ? 0.32 : 0.45;
 
             for (int i = 1; i <= 24; i++)
             {
@@ -277,7 +358,7 @@ namespace FM27Assistant.TacticCore
                 FmIpRole bestIpRole = ipRoles.Count > 0 ? ipRoles[0] : FmIpRole.NoRole;
                 for (int r = 0; r < ipRoles.Count; r++)
                 {
-                    double s = EvaluateIpRole(p, pos, ipRoles[r]);
+                    double s = EvaluateIpRole(p, pos, ipRoles[r], useMetaEngine);
                     if (s > bestIp)
                     {
                         bestIp = s;
@@ -289,7 +370,7 @@ namespace FM27Assistant.TacticCore
                 FmOopRole bestOopRole = oopRoles.Count > 0 ? oopRoles[0] : FmOopRole.OPNoRole;
                 for (int r = 0; r < oopRoles.Count; r++)
                 {
-                    double s = EvaluateOopRole(p, pos, oopRoles[r]);
+                    double s = EvaluateOopRole(p, pos, oopRoles[r], useMetaEngine);
                     if (s > bestOop)
                     {
                         bestOop = s;
@@ -305,7 +386,7 @@ namespace FM27Assistant.TacticCore
                 bool validClass = (isGk && pos == FmPositionId.GK) || (!isGk && pos != FmPositionId.GK);
                 if (validClass && p.GetFamiliarity(pos) >= famGate)
                 {
-                    double combined = 0.55 * bestIp + 0.45 * bestOop;
+                    double combined = ipW * bestIp + oopW * bestOop;
                     if (combined > bestIntrinsic)
                     {
                         bestIntrinsic = combined;
