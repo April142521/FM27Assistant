@@ -4,13 +4,13 @@ param(
 
 $ErrorActionPreference = "Stop"
 
-$srcDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$srcDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
 $distDir = Join-Path $srcDir "dist"
 $bepDir = Join-Path $GameDir "BepInEx"
 $coreDir = Join-Path $bepDir "core"
 $interopDir = Join-Path $bepDir "interop"
 $dotnetDir = Join-Path $GameDir "dotnet"
-$pluginsDir = Join-Path $bepDir "plugins\FM27Assistant"
+$pluginsDir = Join-Path $bepDir "plugins\FM27TrainingScheduler"
 
 if (-not (Test-Path $interopDir)) {
     throw "BepInEx interop directory not found at '$interopDir'. Please launch FM27 once through Steam so BepInEx generates the interop assemblies."
@@ -40,10 +40,8 @@ if (-not $csFiles -or $csFiles.Count -eq 0) {
     throw "No .cs source files found in $srcDir."
 }
 
-$refDirs = @($dotnetDir, $coreDir, $interopDir)
 $refFiles = @()
 
-# Core .NET BCL from BepInEx's bundled runtime
 $bclNames = @(
     "System.Private.CoreLib.dll",
     "mscorlib.dll",
@@ -52,16 +50,11 @@ $bclNames = @(
     "System.Runtime.Extensions.dll",
     "System.Runtime.InteropServices.dll",
     "System.Collections.dll",
-    "System.Collections.Concurrent.dll",
     "System.Linq.dll",
     "System.Console.dll",
     "System.Text.Encoding.dll",
-    "System.Text.Encodings.Web.dll",
-    "System.Text.Json.dll",
-    "System.Text.RegularExpressions.dll",
     "System.IO.FileSystem.dll",
     "System.Threading.dll",
-    "System.Threading.Tasks.dll",
     "netstandard.dll"
 )
 foreach ($name in $bclNames) {
@@ -69,7 +62,6 @@ foreach ($name in $bclNames) {
     if (Test-Path $p) { $refFiles += $p }
 }
 
-# BepInEx + Il2CppInterop core DLLs
 $bepNames = @(
     "BepInEx.Core.dll",
     "BepInEx.Unity.Common.dll",
@@ -84,32 +76,23 @@ foreach ($name in $bepNames) {
     if (Test-Path $p) { $refFiles += $p }
 }
 
-# FM27 + Unity interop DLLs
 $interopNames = @(
     "Il2Cppmscorlib.dll",
     "UnityEngine.CoreModule.dll",
     "UnityEngine.IMGUIModule.dll",
-    "UnityEngine.InputLegacyModule.dll",
-    "UnityEngine.InputSystem.dll",
-    "UnityEngine.UIElementsModule.dll",
     "FM.GamePlugin.dll",
-    "FM.GameSimulation.dll",
     "FM.UI.dll",
-    "FMGame.dll",
     "SI.Bindable.dll",
     "SI.Bindable.Reference.Core.dll",
     "SI.Core.dll",
-    "SI.Data.dll",
-    "SI.Interop.dll",
-    "SI.Services.dll",
-    "SI.UI.dll"
+    "SI.Interop.dll"
 )
 foreach ($name in $interopNames) {
     $p = Join-Path $interopDir $name
     if (Test-Path $p) { $refFiles += $p }
 }
 
-$outDll = Join-Path $distDir "FM27Assistant.dll"
+$outDll = Join-Path $distDir "FM27TrainingScheduler.dll"
 $refArgs = $refFiles | ForEach-Object { "/r:$_" }
 
 $argsList = @(
@@ -131,8 +114,8 @@ if ($LASTEXITCODE -ne 0) {
     throw "Compilation failed with exit code $LASTEXITCODE"
 }
 
-$targetDll = Join-Path $pluginsDir "FM27Assistant.dll"
-$bakFile = Join-Path $pluginsDir "FM27Assistant.old"
+$targetDll = Join-Path $pluginsDir "FM27TrainingScheduler.dll"
+$bakFile = Join-Path $pluginsDir "FM27TrainingScheduler.old"
 if (Test-Path $bakFile) {
     Remove-Item $bakFile -Force -ErrorAction SilentlyContinue
 }
@@ -141,8 +124,13 @@ if (Test-Path $targetDll) {
         Remove-Item $targetDll -Force -ErrorAction Stop
     } catch {
         Move-Item $targetDll $bakFile -Force
-        Write-Host "Existing DLL is locked by running game; renamed old file to FM27Assistant.old (restart FM27 to load new version)."
+        Write-Host "Existing DLL is locked by running game; renamed old file to FM27TrainingScheduler.old (restart FM27 to load new version)."
     }
 }
 Copy-Item $outDll $targetDll -Force
 Write-Host "Build & deploy succeeded -> $targetDll"
+
+$oldAssistant = Join-Path $bepDir "plugins\FM27Assistant\FM27Assistant.dll"
+if (Test-Path $oldAssistant) {
+    Write-Warning "Detected FM27Assistant.dll at '$oldAssistant'. Remove it to avoid duplicate training schedule triggers and hot-path lag."
+}

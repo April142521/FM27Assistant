@@ -2,9 +2,8 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Text;
-using FM27Assistant.TacticCore;
 
-namespace FM27Assistant
+namespace FM27TrainingScheduler
 {
     public enum WeekMatchPattern
     {
@@ -78,7 +77,6 @@ namespace FM27Assistant
                     break;
             }
 
-            // Final fallback: any matched slot
             if (WeekendId > 0) return (WeekendId, WeekendName);
             if (MidweekId > 0) return (MidweekId, MidweekName);
             if (DoubleMatchId > 0) return (DoubleMatchId, DoubleMatchName);
@@ -122,29 +120,10 @@ namespace FM27Assistant
     }
 
     /// <summary>
-    /// Pure C# decision engine for FM27Assistant Plan B (Smart Training Suite):
-    /// 1. Matches imported custom training schedules against the 5 fixture patterns.
-    /// 2. Classifies upcoming weeks (Pre-Season, In-Season 0M, Midweek 1M, Weekend 1M, Double 2+M).
-    /// 3. Computes empirically optimal 5-tier intensity and individual training focus (FM27 Meta).
-    /// 4. Identifies low-familiarity Starting XI starters needing position training alignment.
+    /// Pure C# fixture-aware training schedule matcher and planner (zero Unity/FM dependencies).
     /// </summary>
-    public static class SmartTrainingCore
+    public static class ScheduleCore
     {
-        // Verified FM27 Individual Training Focus IDs (from live PossibleIndividualTrainingTypes)
-        public const int FocusNone = -1;
-        public const int FocusQuickness = 9;        // 速度 (Pace + Acceleration)
-        public const int FocusAgilityBalance = 10;  // 灵活和平衡 (Agility + Balance)
-        public const int FocusResistance = 11;      // 抗阻 (Strength + Jumping Reach)
-        public const int FocusEndurance = 12;       // 耐力 (Stamina + Work Rate)
-        public const int FocusGkShotStopping = 29;  // 门将扑救
-        public const int FocusGkHandling = 30;      // 门将手控球
-
-        // Verified FM27 5-Tier Team Training Intensity values (Condition 0..4 left to right):
-        // 0 = 不做安排 (No Pitch/Gym Work), 1 = 一半强度, 2 = 普通强度, 3 = 双倍强度
-        // Per harvestgreen22 empirical testing: Double Intensity boosts allocation weight without increasing injuries.
-        public static readonly int[] OptimalIntensityByCondition = { 0, 0, 0, 3, 3 };
-        public static readonly string[] IntensityDisplayLabels = { "不做安排", "一半强度", "普通强度", "双倍强度" };
-
         public static string PatternShortLabel(WeekMatchPattern p)
         {
             switch (p)
@@ -158,32 +137,11 @@ namespace FM27Assistant
             }
         }
 
-        public static string FocusDefaultName(int focusId)
-        {
-            switch (focusId)
-            {
-                case FocusQuickness: return "速度";
-                case FocusAgilityBalance: return "灵活和平衡";
-                case FocusResistance: return "抗阻";
-                case FocusEndurance: return "耐力";
-                case FocusGkShotStopping: return "门将扑救";
-                case FocusGkHandling: return "门将手控球";
-                default: return "无";
-            }
-        }
-
-        /// <summary>
-        /// Auto-matches imported FM27 custom training schedules to the 5 fixture patterns.
-        /// Explicitly tests DoubleMatch (both midweek + weekend) before MidweekOnly/WeekendOnly.
-        /// Prefers higher UniqueId (newest import) when multiple custom schedules match the same pattern.
-        /// </summary>
         public static MatchedScheduleSet MatchCustomSchedules(IReadOnlyList<CustomScheduleEntry> entries)
         {
             var result = new MatchedScheduleSet();
             if (entries == null || entries.Count == 0) return result;
 
-            // Sort descending by UniqueId so newest imports (e.g. 20261211) win ties;
-            // also prioritize entries containing "2026" or "1211" or explicit Chinese pattern keywords.
             var ordered = entries
                 .Where(e => e != null && e.UniqueId > 0 && !string.IsNullOrWhiteSpace(e.Name))
                 .OrderByDescending(e => ScoreRecencyPreference(e.Name))
@@ -194,7 +152,6 @@ namespace FM27Assistant
             {
                 string norm = NormalizeScheduleName(e.Name);
 
-                // 1. Pre-Season
                 if (result.PreSeasonId == 0 && IsPreSeasonName(norm))
                 {
                     result.PreSeasonId = e.UniqueId;
@@ -202,7 +159,6 @@ namespace FM27Assistant
                     continue;
                 }
 
-                // 2. In-Season No Match
                 if (result.NoMatchId == 0 && IsNoMatchName(norm))
                 {
                     result.NoMatchId = e.UniqueId;
@@ -210,7 +166,7 @@ namespace FM27Assistant
                     continue;
                 }
 
-                // 3. Double Match (MUST check before single midweek/weekend!)
+                // Check double-match before single midweek/weekend to avoid substring collision
                 if (result.DoubleMatchId == 0 && IsDoubleMatchName(norm))
                 {
                     result.DoubleMatchId = e.UniqueId;
@@ -218,7 +174,6 @@ namespace FM27Assistant
                     continue;
                 }
 
-                // 4. Midweek Single Match (Wednesday)
                 if (result.MidweekId == 0 && IsMidweekOnlyName(norm))
                 {
                     result.MidweekId = e.UniqueId;
@@ -226,7 +181,6 @@ namespace FM27Assistant
                     continue;
                 }
 
-                // 5. Weekend Single Match (Saturday)
                 if (result.WeekendId == 0 && IsWeekendOnlyName(norm))
                 {
                     result.WeekendId = e.UniqueId;
@@ -298,14 +252,11 @@ namespace FM27Assistant
 
         public static DateTime GetMonday(DateTime date)
         {
-            int dow = (int)date.DayOfWeek; // Sun=0, Mon=1..Sat=6
+            int dow = (int)date.DayOfWeek;
             int diff = (dow - 1 + 7) % 7;
             return date.Date.AddDays(-diff);
         }
 
-        /// <summary>
-        /// Classifies a Monday..Sunday week into one of the 5 schedule patterns.
-        /// </summary>
         public static WeekMatchPattern ClassifyWeek(
             DateTime weekMonday,
             IReadOnlyList<FixtureBrief> weekFixtures,
@@ -325,7 +276,6 @@ namespace FM27Assistant
             bool hasOfficialMatch = matches.Any(m => !m.IsFriendly);
             bool hasFriendlyMatch = matches.Any(m => m.IsFriendly);
 
-            // Pre-season check: never override a week that actually contains an official match!
             if (!hasOfficialMatch)
             {
                 if (explicitPreSeasonHint)
@@ -346,7 +296,6 @@ namespace FM27Assistant
             if (matches.Count >= 2)
                 return WeekMatchPattern.DoubleMatch;
 
-            // Exactly 1 match: Mon/Tue/Wed/Thu => Midweek (周三比赛日); Fri/Sat/Sun => Weekend (周六比赛日)
             DayOfWeek dow = matches[0].Date.DayOfWeek;
             if (dow == DayOfWeek.Monday || dow == DayOfWeek.Tuesday || dow == DayOfWeek.Wednesday || dow == DayOfWeek.Thursday)
                 return WeekMatchPattern.MidweekSingleMatch;
@@ -354,9 +303,6 @@ namespace FM27Assistant
             return WeekMatchPattern.WeekendSingleMatch;
         }
 
-        /// <summary>
-        /// Produces a week-by-week schedule plan for the upcoming editable weeks.
-        /// </summary>
         public static List<PlannedWeekSchedule> PlanWeeklySchedules(
             DateTime currentDate,
             int weeksAhead,
@@ -372,7 +318,6 @@ namespace FM27Assistant
             DateTime baseMonday = GetMonday(currentDate);
             var fixtures = allFixtures ?? Array.Empty<FixtureBrief>();
 
-            // Deduplicate fixtures by calendar date (keep official over friendly if both somehow exist)
             var dedupFixtures = fixtures
                 .Where(f => f != null)
                 .GroupBy(f => f.Date.Date)
@@ -401,7 +346,6 @@ namespace FM27Assistant
                 DateTime sun = mon.AddDays(6);
 
                 calByMonday.TryGetValue(mon, out var cw);
-                // If FM27 explicitly marked this week non-editable (e.g. already elapsed), skip it
                 if (cw != null && !cw.CanEdit) continue;
 
                 var wkMatches = dedupFixtures
@@ -438,108 +382,6 @@ namespace FM27Assistant
             }
 
             return plan;
-        }
-
-        /// <summary>
-        /// Empirical FM27 Meta Individual Training Focus selector:
-        /// - Goalkeepers: Shot Stopping (29), fallback Handling (30).
-        /// - Outfielders (any age): Quickness (9) until Pace >= 19 && Acceleration >= 19,
-        ///   then Endurance (12, Stamina+WorkRate) / Resistance (11, Jumping+Strength) / Agility &amp; Balance (10).
-        /// </summary>
-        public static (int FocusId, string Reason) DecideIndividualFocus(
-            bool isGoalkeeper,
-            int pace,
-            int acceleration,
-            int stamina,
-            int jumpingReach,
-            int strength,
-            int agility,
-            int balance,
-            IReadOnlyCollection<int> availableFocusIds = null)
-        {
-            bool IsAllowed(int id) => availableFocusIds == null || availableFocusIds.Count == 0 || availableFocusIds.Contains(id);
-
-            if (isGoalkeeper)
-            {
-                if (IsAllowed(FocusGkShotStopping)) return (FocusGkShotStopping, "GK->ShotStopping");
-                if (IsAllowed(FocusGkHandling)) return (FocusGkHandling, "GK->Handling");
-                return (FocusNone, "GK->None");
-            }
-
-            // Priority 1: Pace & Acceleration until BOTH reach 19+ (age-independent per empirical testing)
-            if ((pace < 19 || acceleration < 19) && IsAllowed(FocusQuickness))
-                return (FocusQuickness, $"Pace={pace}/Acc={acceleration}<19");
-
-            // Priority 2: Stamina (#3 Meta +31.3%) vs Jumping/Strength (#4/#8 Meta)
-            bool needEndurance = stamina < 19 && IsAllowed(FocusEndurance);
-            bool needResistance = (jumpingReach < 19 || strength < 18) && IsAllowed(FocusResistance);
-
-            if (needEndurance && (!needResistance || stamina <= jumpingReach))
-                return (FocusEndurance, $"Sta={stamina}<19");
-
-            if (needResistance)
-                return (FocusResistance, $"Jump={jumpingReach}/Str={strength}");
-
-            if (needEndurance)
-                return (FocusEndurance, $"Sta={stamina}<19");
-
-            // Priority 3: Agility & Balance (#9 Meta +12.5%)
-            if ((balance < 18 || agility < 18) && IsAllowed(FocusAgilityBalance))
-                return (FocusAgilityBalance, $"Bal={balance}/Agi={agility}");
-
-            // Priority 4: Maintain top physicals
-            if (IsAllowed(FocusQuickness))
-                return (FocusQuickness, "Peak->MaintainSpeed");
-
-            return (FocusNone, "NoValidFocus");
-        }
-
-        /// <summary>
-        /// Converts an FmPositionId (25-slot) to FM27's 13-bit base TrainingPosition PositionMask.
-        /// Returns 0 for Goalkeeper or invalid.
-        /// </summary>
-        public static uint ToTrainingPositionMask(FmPositionId pos)
-        {
-            switch (pos)
-            {
-                case FmPositionId.DR: return 4u;
-                case FmPositionId.DL: return 8u;
-                case FmPositionId.DCR:
-                case FmPositionId.DC:
-                case FmPositionId.DCL: return 16u;
-                case FmPositionId.WBR: return 32u;
-                case FmPositionId.WBL: return 64u;
-                case FmPositionId.DMR:
-                case FmPositionId.DMC:
-                case FmPositionId.DML: return 128u;
-                case FmPositionId.MR: return 256u;
-                case FmPositionId.ML: return 512u;
-                case FmPositionId.MCR:
-                case FmPositionId.MC:
-                case FmPositionId.MCL: return 1024u;
-                case FmPositionId.AMR: return 2048u;
-                case FmPositionId.AML: return 4096u;
-                case FmPositionId.AMCR:
-                case FmPositionId.AMC:
-                case FmPositionId.AMCL: return 8192u;
-                case FmPositionId.STR:
-                case FmPositionId.ST:
-                case FmPositionId.STL: return 16384u;
-                default: return 0u;
-            }
-        }
-
-        /// <summary>
-        /// Per FM27 Position Proficiency Tests 050-057, outfield Starting XI players below 16 IP familiarity
-        /// (especially ST/AMC/AML/AMR) should align individual position training to their tactical IP slot.
-        /// </summary>
-        public static bool ShouldAlignPositionTraining(EvolvedSlot slot)
-        {
-            if (slot == null || slot.PlayerUid <= 0) return false;
-            if (slot.IpPos == FmPositionId.GK) return false;
-            if (ToTrainingPositionMask(slot.IpPos) == 0u) return false;
-            if (slot.IpRole == FmIpRole.NoRole || slot.IpRole == FmIpRole.Goalkeeper) return false;
-            return slot.IpFamiliarity < 16;
         }
     }
 }

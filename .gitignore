@@ -3,14 +3,6 @@ dist/
 *.old
 *.pdb
 *.log
-training_config.txt
-core_team_config.txt
-loan_config.txt
-match_skip_config.txt
-tactic_config.txt
-evolved_tactic_state.json
-player_growth_config.txt
-player_growth_state.json
-.superpowers/
+scheduler_config.txt
 tests/*/bin/
 tests/*/obj/

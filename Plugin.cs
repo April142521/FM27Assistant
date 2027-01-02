@@ -1,7 +1,5 @@
 using System;
-using System.Collections.Concurrent;
 using System.IO;
-using System.Text;
 using BepInEx;
 using BepInEx.Logging;
 using BepInEx.Unity.IL2CPP;
@@ -15,52 +13,47 @@ using SI.Core;
 using SI.Interop;
 using UnityEngine;
 
-namespace FM27Assistant
+namespace FM27TrainingScheduler
 {
     [BepInPlugin(PluginGuid, PluginName, PluginVersion)]
     public class Plugin : BasePlugin
     {
-        public const string PluginGuid = "com.april142521.fm27assistant";
-        public const string PluginName = "FM27 Assistant";
-        public const string PluginVersion = "0.8.2";
+        public const string PluginGuid = "com.april142521.fm27trainingscheduler";
+        public const string PluginName = "FM27 Training Scheduler";
+        public const string PluginVersion = "1.0.0";
 
         internal static ManualLogSource Logger;
-        internal static GameInteropSubsystem LiveInterop;
         internal static Bindings LiveBindings;
+        internal static GameInteropSubsystem LiveInterop;
 
-        internal static bool Recording = false;
-        internal static bool LogOpenChannels = false;
-        internal static int CapturedEvents = 0;
-        internal static int CapturedWrites = 0;
-        internal static int CapturedActions = 0;
-        internal static string LastStatus = "Ready.";
+        internal static readonly string DataDir = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            "Sports Interactive", "Football Manager 27", "FM27TrainingScheduler");
+        internal static readonly string LogDir = Path.Combine(DataDir, "logs");
 
-        // Live session context auto-sniffed from FM27 channels/bindings
+        // Live session context sourced strictly from 3 persistent GameReference subscriptions
         internal static int SessionGuid = 0;
         internal static int HumanUid = 0;
         internal static int CurrentTeamUid = 0;
-        internal static int CurrentClubUid = 0;
-        private static bool _hasAuthoritativeTeamUid = false;
+        internal static InteropReference LiveHumanRef;
+        internal static InteropReference LiveFirstTeamRef;
 
-        private static float _nextCtxRefresh = 0f;
-        internal static readonly string DataDir = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
-            "Sports Interactive", "Football Manager 27", "FM27Assistant");
-        internal static readonly string LogDir = Path.Combine(DataDir, "logs");
-        internal static readonly string SpyLogPath = Path.Combine(LogDir, "spy_log_v4.txt");
-        private static readonly object FileLock = new object();
+        internal static bool HasGameDate = false;
+        internal static GameDate LatestGameDate;
+        internal static string LatestGameDateStr = "Detecting...";
 
-        internal sealed class ChannelInfo
-        {
-            public Bindings.Key BindKey;
-            public string RefName;
-            public string PersistentId;
-            public uint PropertyId;
-            public string PropertyStr;
-        }
+        private static bool _gamePropsResolved = false;
+        private static string _mgrPropName = "GameCurrentManager";
+        private static string _teamPropName = "GameCurrentManagerClubTeam";
+        private static string _datePropName = null;
 
-        internal static readonly ConcurrentDictionary<ulong, ChannelInfo> OpenChannelMap =
-            new ConcurrentDictionary<ulong, ChannelInfo>();
+        private static bool _gameSubsCreated = false;
+        private static BindChannelClient.PinHandle _mgrPin;
+        private static BindChannelClient.PinHandle _teamPin;
+        private static BindChannelClient.PinHandle _datePin;
+
+        private static float _nextSubsystemScan = 0f;
+        private static float _nextSubRetry = 0f;
 
         public override void Load()
         {
@@ -68,508 +61,336 @@ namespace FM27Assistant
             Directory.CreateDirectory(DataDir);
             Directory.CreateDirectory(LogDir);
 
-            TrainingManager.LoadConfig();
-            SmartTrainingManager.LoadConfig();
-            PlayerGrowthManager.LoadConfig();
-            PlayerGrowthManager.LoadState();
-            CoreTeamManager.LoadRoster();
-            LoanManager.LoadConfig();
-            MatchSkipManager.LoadConfig();
-            TacticManager.LoadConfig();
-            TacticManager.LoadSavedPlan();
+            SmartScheduleManager.LoadConfig();
 
+            // Startup-only Harmony postfixes (each executes once at boot — zero per-frame hook overhead)
+            var harmony = new Harmony(PluginGuid);
             try
             {
-                var harmony = new Harmony(PluginGuid);
-                harmony.PatchAll(typeof(InteropHooks));
-                harmony.PatchAll(typeof(ContinueHooks));
-                Logger.LogInfo($"{PluginName} v{PluginVersion} loaded! Harmony hooks installed.");
+                var initMethod = AccessTools.Method(typeof(BindingSubsystem), nameof(BindingSubsystem.Initialise));
+                if (initMethod != null)
+                {
+                    harmony.Patch(initMethod, postfix: new HarmonyMethod(typeof(StartupHooks), nameof(StartupHooks.OnBindingSubsystemInit)));
+                }
             }
             catch (Exception ex)
             {
-                Logger.LogError($"Failed to install Harmony hooks: {ex}");
+                Logger.LogWarning($"BindingSubsystem.Initialise patch skipped (will use GameSubsystems fallback): {ex.Message}");
             }
 
             try
             {
-                ClassInjector.RegisterTypeInIl2Cpp<OverlayBehaviour>();
-                var go = new GameObject("FM27AssistantOverlay");
+                var initMethod = AccessTools.Method(typeof(GameInteropSubsystem), nameof(GameInteropSubsystem.Initialise));
+                if (initMethod != null)
+                {
+                    harmony.Patch(initMethod, postfix: new HarmonyMethod(typeof(StartupHooks), nameof(StartupHooks.OnGameInteropInit)));
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger.LogWarning($"GameInteropSubsystem.Initialise patch skipped (will use GameSubsystems fallback): {ex.Message}");
+            }
+
+            // Capture immediately if subsystems already initialized before plugin Load()
+            TryAcquireSubsystems();
+
+            try
+            {
+                ClassInjector.RegisterTypeInIl2Cpp<SchedulerHost>();
+                ClassInjector.RegisterTypeInIl2Cpp<SchedulerOverlayGui>();
+
+                var go = new GameObject("FM27TrainingSchedulerHost");
                 UnityEngine.Object.DontDestroyOnLoad(go);
                 go.hideFlags = HideFlags.HideAndDontSave;
-                go.AddComponent<OverlayBehaviour>();
-                Logger.LogInfo($"OverlayBehaviour v{PluginVersion} registered (F9 toggle).");
+
+                var host = go.AddComponent<SchedulerHost>();
+                var gui = go.AddComponent<SchedulerOverlayGui>();
+                SchedulerHost.GuiComponent = gui;
+                gui.enabled = SchedulerHost.Visible;
+
+                Logger.LogInfo($"{PluginName} v{PluginVersion} loaded (F6 Sync, F9 Toggle UI).");
             }
             catch (Exception ex)
             {
-                Logger.LogError($"Failed to initialize overlay: {ex}");
+                Logger.LogError($"Failed to initialize scheduler host/UI: {ex}");
             }
         }
 
-        internal static void RefreshLiveContextFromBindings(float now)
+        internal static void Tick(float now)
         {
-            if (now < _nextCtxRefresh || LiveBindings == null) return;
-            _nextCtxRefresh = now + (CurrentTeamUid > 0 ? 2.0f : 0.5f);
+            if ((LiveBindings == null || LiveInterop == null) && now >= _nextSubsystemScan)
+            {
+                _nextSubsystemScan = now + 1.0f;
+                TryAcquireSubsystems();
+            }
+
+            if (LiveBindings != null && LiveInterop != null && !_gameSubsCreated && now >= _nextSubRetry)
+            {
+                _nextSubRetry = now + 1.0f;
+                EnsureGameSubscriptions();
+            }
+        }
+
+        internal static void TryAcquireSubsystems()
+        {
+            if (LiveBindings != null && LiveInterop != null) return;
+            try
+            {
+                var list = GameSubsystems.s_subsystems;
+                if (list == null) return;
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var sub = list[i];
+                    if (sub == null) continue;
+                    if (LiveBindings == null)
+                    {
+                        var b = sub.TryCast<Bindings>();
+                        if (b != null)
+                        {
+                            LiveBindings = b;
+                            Logger?.LogInfo("[Init] Acquired Bindings via GameSubsystems fallback.");
+                        }
+                    }
+                    if (LiveInterop == null)
+                    {
+                        var gi = sub.TryCast<GameInteropSubsystem>();
+                        if (gi != null)
+                        {
+                            LiveInterop = gi;
+                            Logger?.LogInfo("[Init] Acquired GameInteropSubsystem via GameSubsystems fallback.");
+                        }
+                    }
+                    if (LiveBindings != null && LiveInterop != null) break;
+                }
+            }
+            catch (Exception ex)
+            {
+                Logger?.LogWarning($"[Init] GameSubsystems scan err: {ex.Message}");
+            }
+        }
+
+        private static GameReference GetGameReference()
+        {
+            try
+            {
+                var gr = GameReference.GetInstance();
+                if (gr != null) return gr;
+            }
+            catch { }
+            try
+            {
+                if (GameReference.Instance != null) return GameReference.Instance;
+            }
+            catch { }
+            return null;
+        }
+
+        private static bool ResolveGameReferencePropsOnce()
+        {
+            if (_gamePropsResolved) return true;
 
             try
             {
-                foreach (var kv in OpenChannelMap)
+                var props = new Il2CppSystem.Collections.Generic.List<PropertyID>();
+                GameReference.GetPropertiesInternal(props);
+                if (props.Count == 0) return false;
+
+                int bestDateScore = 0;
+                string bestDateProp = null;
+
+                for (int i = 0; i < props.Count; i++)
                 {
-                    var ci = kv.Value;
-                    if (ci.RefName.StartsWith("game:", StringComparison.OrdinalIgnoreCase))
+                    var p = props[i];
+                    string raw = p.ToString();
+                    int colon = raw.IndexOf(':');
+                    string cleanName = (colon > 0 ? raw.Substring(0, colon) : raw).Trim();
+                    if (string.IsNullOrEmpty(cleanName)) continue;
+
+                    var ctxs = new Il2CppSystem.Collections.Generic.List<ContextID>();
+                    GameReference.GetContextsInternal(p.ID, ctxs);
+                    if (ctxs.Count > 0) continue;
+
+                    if (p.ID == FMProtocol.PropGameCurrentManager ||
+                        string.Equals(cleanName, "GameCurrentManager", StringComparison.OrdinalIgnoreCase))
                     {
-                        if (ci.PropertyId == FMProtocol.PropGameCurrentManager)
-                        {
-                            var bk = ci.BindKey;
-                            if (LiveBindings.TryGetNode(ref bk, out var node) && node != null)
-                            {
-                                var r = FMProtocol.TryExtractInteropRef(node.Value);
-                                if (r != null && r.TryGetValue(FMProtocol.KeyDref, out int h) && h > 0)
-                                    HumanUid = h;
-                            }
-                        }
-                        else if (ci.PropertyId == FMProtocol.PropGameCurrentManagerClubTeam)
-                        {
-                            var bk = ci.BindKey;
-                            if (LiveBindings.TryGetNode(ref bk, out var node) && node != null)
-                            {
-                                var r = FMProtocol.TryExtractInteropRef(node.Value);
-                                if (r != null && r.TryGetValue(FMProtocol.KeyDref, out int t) && t > 0)
-                                {
-                                    CurrentTeamUid = t;
-                                    _hasAuthoritativeTeamUid = true;
-                                }
-                            }
-                        }
+                        _mgrPropName = cleanName;
                     }
-                    else if (ci.RefName.StartsWith("TransferActivity:", StringComparison.OrdinalIgnoreCase))
+                    else if (p.ID == FMProtocol.PropGameCurrentManagerClubTeam ||
+                             string.Equals(cleanName, "GameCurrentManagerClubTeam", StringComparison.OrdinalIgnoreCase))
                     {
-                        foreach (var pair in ci.PersistentId.Split(','))
+                        _teamPropName = cleanName;
+                    }
+
+                    string pLow = cleanName.ToLowerInvariant();
+                    int namePrio = 0;
+                    if (pLow == "currentgamedate") namePrio = 6;
+                    else if (pLow == "currentdate") namePrio = 5;
+                    else if (pLow == "gamedate") namePrio = 4;
+                    else if (pLow == "date") namePrio = 3;
+                    else if (pLow == "currenttime" || pLow == "datetime" || pLow == "gamedatetime") namePrio = 2;
+                    else if (pLow.Contains("date") &&
+                             !pLow.Contains("earliest") && !pLow.Contains("latest") && !pLow.Contains("transfer") &&
+                             !pLow.Contains("window") && !pLow.Contains("deadline") && !pLow.Contains("next") &&
+                             !pLow.Contains("last") && !pLow.Contains("end") && !pLow.Contains("start") &&
+                             !pLow.Contains("season") && !pLow.Contains("expiry") && !pLow.Contains("holiday") &&
+                             !pLow.Contains("return") && !pLow.Contains("birth") && !pLow.Contains("save") &&
+                             !pLow.Contains("match") && !pLow.Contains("fixture"))
+                    {
+                        namePrio = 1;
+                    }
+
+                    if (namePrio > 0)
+                    {
+                        var kind = GameReference.GetPropertyTypeInternal(p.ID);
+                        string typeName = kind.Type != null ? kind.Type.Name : "";
+                        int score = namePrio + (string.Equals(typeName, "GameDate", StringComparison.OrdinalIgnoreCase) ? 10 : 0);
+                        if (score > bestDateScore)
                         {
-                            var p = pair.Split(':');
-                            if (p.Length == 2 && uint.TryParse(p[0], out uint k) && k == FMProtocol.KeyClub && int.TryParse(p[1], out int v) && v > 0)
-                                CurrentClubUid = v;
+                            bestDateScore = score;
+                            bestDateProp = cleanName;
                         }
                     }
                 }
+
+                _datePropName = bestDateProp;
+                _gamePropsResolved = true;
+                Logger?.LogInfo($"[Init] GameReference props: mgr={_mgrPropName}, team={_teamPropName}, date={_datePropName ?? "<none>"}");
+                return true;
+            }
+            catch (Exception ex)
+            {
+                Logger?.LogWarning($"[Init] GameReference introspection err: {ex.Message}");
+                return false;
+            }
+        }
+
+        private static void EnsureGameSubscriptions()
+        {
+            if (_gameSubsCreated || LiveBindings == null || LiveInterop == null) return;
+            var gameRef = GetGameReference();
+            if (gameRef == null) return;
+
+            if (!ResolveGameReferencePropsOnce()) return;
+            _gameSubsCreated = true;
+
+            _mgrPin = BindChannelClient.OpenPersistent(gameRef, _mgrPropName, ApplyManagerValue);
+            _teamPin = BindChannelClient.OpenPersistent(gameRef, _teamPropName, ApplyTeamValue);
+            if (!string.IsNullOrEmpty(_datePropName))
+                _datePin = BindChannelClient.OpenPersistent(gameRef, _datePropName, ApplyDateValue);
+        }
+
+        internal static void RefreshContextFromPins()
+        {
+            if (_mgrPin != null) ApplyManagerValue(_mgrPin.ReadCurrent());
+            if (_teamPin != null) ApplyTeamValue(_teamPin.ReadCurrent());
+            if (_datePin != null) ApplyDateValue(_datePin.ReadCurrent());
+        }
+
+        private static void ApplyManagerValue(TypedValue tv)
+        {
+            var r = FMProtocol.TryExtractInteropRef(tv);
+            if (r == null)
+            {
+                if (HumanUid > 0)
+                    ResetSessionContext();
+                return;
+            }
+            LiveHumanRef = r;
+            if (r.TryGetValue(FMProtocol.KeyGuid, out int g) && g > 0) SessionGuid = g;
+            if (r.TryGetValue(FMProtocol.KeyDref, out int h) && h > 0) HumanUid = h;
+        }
+
+        private static void ApplyTeamValue(TypedValue tv)
+        {
+            var r = FMProtocol.TryExtractInteropRef(tv);
+            if (r == null)
+            {
+                if (CurrentTeamUid > 0)
+                    ResetSessionContext();
+                return;
+            }
+            LiveFirstTeamRef = r;
+            if (r.TryGetValue(FMProtocol.KeyGuid, out int g) && g > 0) SessionGuid = g;
+            if (r.TryGetValue(FMProtocol.KeyDref, out int t) && t > 0) CurrentTeamUid = t;
+        }
+
+        private static void ApplyDateValue(TypedValue tv)
+        {
+            if (!FMProtocol.TryExtractGameDate(tv, out var gd)) return;
+            try
+            {
+                var dt = GameDate.ToDateTime(gd);
+                if (dt.Year < 2000 || dt.Year > 2200) return;
+                LatestGameDate = gd;
+                HasGameDate = true;
+                LatestGameDateStr = $"{dt.Year:0000}-{dt.Month:00}-{dt.Day:00} ({dt.DayOfWeek})";
             }
             catch { }
         }
 
-        internal static void SniffSessionFromRef(InteropReference r)
+        private static void ResetSessionContext()
         {
-            if (r == null) return;
-            try
-            {
-                if (r.TryGetValue(FMProtocol.KeyGuid, out int g) && g > 0) SessionGuid = g;
-                if (r.TryGetValue(FMProtocol.KeyHhum, out int h) && h > 0) HumanUid = h;
-                else if (r.TryGetValue(FMProtocol.KeyPbpy, out int p) && p > 0) HumanUid = p;
-
-                string rid = r.ID.ToString();
-                if (rid.StartsWith("calendar:", StringComparison.OrdinalIgnoreCase) ||
-                    rid.StartsWith("customtrainingschedule:", StringComparison.OrdinalIgnoreCase) ||
-                    rid.StartsWith("teamtraining:", StringComparison.OrdinalIgnoreCase))
-                {
-                    // Never let opening a U21/U18 training channel overwrite authoritative First Team UID!
-                    if (!_hasAuthoritativeTeamUid && CurrentTeamUid <= 0 &&
-                        r.TryGetValue(FMProtocol.KeyTeam, out int t) && t > 0)
-                        CurrentTeamUid = t;
-                }
-                else if (rid.StartsWith("igemoveperson:", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (!_hasAuthoritativeTeamUid && CurrentTeamUid <= 0 &&
-                        r.TryGetValue(FMProtocol.KeyIyrz, out int t) && t > 0)
-                        CurrentTeamUid = t;
-                }
-                else if (rid.StartsWith("TransferActivity:", StringComparison.OrdinalIgnoreCase))
-                {
-                    if (r.TryGetValue(FMProtocol.KeyClub, out int c) && c > 0) CurrentClubUid = c;
-                }
-                else if (rid.StartsWith("TransferOfferClause:", StringComparison.OrdinalIgnoreCase))
-                {
-                    LoanManager.OnClauseChannelOpened(r);
-                }
-                else if (rid.StartsWith("TeamTactic:", StringComparison.OrdinalIgnoreCase))
-                {
-                    MatchSkipManager.ObserveTacticRef(r);
-                }
-            }
-            catch { }
+            HumanUid = 0;
+            CurrentTeamUid = 0;
+            LiveHumanRef = null;
+            LiveFirstTeamRef = null;
+            HasGameDate = false;
+            LatestGameDate = default;
+            LatestGameDateStr = "Detecting...";
+            SmartScheduleManager.ResetAutoBaseline();
         }
 
-        internal static void ToggleRecording()
+        public static GameDate GetMondayOf(GameDate gd)
         {
-            Recording = !Recording;
-            WriteSpyLine(Recording
-                ? $"=== RECORDING STARTED (Guid={SessionGuid}, Hhum={HumanUid}, Team={CurrentTeamUid}, Club={CurrentClubUid}) ==="
-                : "=== RECORDING STOPPED ===");
-            LastStatus = Recording ? "Recording ON..." : "Recording stopped.";
+            var dt = GameDate.ToDateTime(gd);
+            int dow = (int)dt.DayOfWeek;
+            int diff = (dow - 1 + 7) % 7;
+            var monday = dt.AddDays(-diff);
+            // Strip time-of-day bits so m_packedDate stays invariant across the entire week
+            return new GameDate(new Il2CppSystem.DateTime(monday.Year, monday.Month, monday.Day));
         }
 
-        internal static void WriteSpyLine(string line)
+        internal static bool IsSessionReady(out string err)
         {
-            try
+            if (LiveInterop == null || LiveBindings == null)
             {
-                lock (FileLock)
-                {
-                    File.AppendAllText(SpyLogPath, $"[{System.DateTime.Now:HH:mm:ss.fff}] {line}\r\n", Encoding.UTF8);
-                }
+                err = "Subsystems not ready yet.";
+                return false;
             }
-            catch (Exception ex)
+            RefreshContextFromPins();
+            if (SessionGuid <= 0 || HumanUid <= 0 || CurrentTeamUid <= 0)
             {
-                Logger?.LogWarning($"WriteSpyLine error: {ex.Message}");
+                err = "Wait: load a save first.";
+                return false;
             }
-        }
-
-        internal static void ClearSpyLog()
-        {
-            try
+            if (!HasGameDate)
             {
-                lock (FileLock)
-                {
-                    File.WriteAllText(SpyLogPath, $"=== FM27Assistant v{PluginVersion} Spy Log {System.DateTime.Now:yyyy-MM-dd HH:mm:ss} ===\r\n", Encoding.UTF8);
-                }
-                CapturedEvents = 0;
-                CapturedWrites = 0;
-                CapturedActions = 0;
-                LastStatus = "Spy log cleared.";
+                err = "Game date not detected yet.";
+                return false;
             }
-            catch (Exception ex)
-            {
-                LastStatus = "Clear failed: " + ex.Message;
-            }
-        }
-
-        internal static void DumpLiveState(string tag)
-        {
-            try
-            {
-                var sb = new StringBuilder();
-                sb.AppendLine($"=== FM27 Live State Dump [{tag}] ({System.DateTime.Now:yyyy-MM-dd HH:mm:ss}) ===");
-                sb.AppendLine($"Session: Guid={SessionGuid}, Hhum={HumanUid}, Team={CurrentTeamUid}, Club={CurrentClubUid}, Date={TrainingManager.LatestGameDateStr}");
-                sb.AppendLine($"LiveInterop={LiveInterop != null}, LiveBindings={LiveBindings != null}, OpenChannels={OpenChannelMap.Count}");
-                sb.AppendLine();
-
-                int dumped = 0;
-                int limit = (tag == "tactic" || tag == "all") ? 2500 : 800;
-                if (tag == "all")
-                {
-                    FMProtocol.DumpTrainingSchema(Path.Combine(LogDir, "training_schema.txt"));
-                }
-                foreach (var kv in OpenChannelMap)
-                {
-                    var ci = kv.Value;
-                    string lower = (ci.RefName + " " + ci.PropertyStr).ToLowerInvariant();
-                    bool interesting = tag == "all" ||
-                        (tag == "tactic" && (
-                            lower.Contains("squad") || lower.Contains("player") || lower.Contains("person") ||
-                            lower.Contains("attr") || lower.Contains("pos") || lower.Contains("foot") ||
-                            lower.Contains("tactic") || lower.Contains("form") || lower.Contains("role") ||
-                            lower.Contains("inst") || lower.Contains("mental") || lower.Contains("team") ||
-                            lower.Contains("club") || lower.Contains("inj") || lower.Contains("susp") ||
-                            lower.Contains("cond") || lower.Contains("fit") || lower.Contains("fatig") ||
-                            lower.Contains("select") || lower.Contains("pitch") || lower.Contains("lineup") ||
-                            lower.Contains("phase") || lower.Contains("game"))) ||
-                        (tag != "tactic" && (
-                            lower.Contains("train") || lower.Contains("sched") || lower.Contains("calendar") ||
-                            lower.Contains("editor") || lower.Contains("ige") || lower.Contains("move") ||
-                            lower.Contains("offer") || lower.Contains("loan") || lower.Contains("transfer") ||
-                            lower.Contains("staff") || lower.Contains("contract") || lower.Contains("favour") ||
-                            lower.Contains("relat") || lower.Contains("job") || lower.Contains("game")));
-
-                    if (!interesting) continue;
-
-                    string valText = "<no-bindings>";
-                    if (LiveBindings != null)
-                    {
-                        try
-                        {
-                            var bk = ci.BindKey;
-                            if (LiveBindings.TryGetNode(ref bk, out var node) && node != null)
-                                valText = FMProtocol.DescribeTypedValue(node.Value, 0);
-                            else
-                                valText = "<node-not-found>";
-                        }
-                        catch (Exception ex)
-                        {
-                            valText = $"<read-err:{ex.Message}>";
-                        }
-                    }
-
-                    sb.AppendLine($"[{dumped}] {ci.RefName} [pid={ci.PersistentId}] :: {ci.PropertyStr} ({ci.PropertyId}) => {valText}");
-                    if (++dumped >= limit) break;
-                }
-
-                string file = Path.Combine(LogDir, $"live_dump_{tag}_{System.DateTime.Now:HHmmss}.txt");
-                File.WriteAllText(file, sb.ToString(), Encoding.UTF8);
-                LastStatus = $"Dumped {dumped} ch -> {Path.GetFileName(file)}";
-                Logger.LogInfo($"Live state dumped ({dumped} channels) -> {file}");
-            }
-            catch (Exception ex)
-            {
-                LastStatus = "Dump err: " + ex.Message;
-                Logger.LogError($"DumpLiveState error: {ex}");
-            }
+            err = null;
+            return true;
         }
     }
 
-    internal static class InteropHooks
+    internal static class StartupHooks
     {
-        [HarmonyPatch(typeof(Bindings), nameof(Bindings.Update))]
-        [HarmonyPrefix]
-        private static void OnBindingsUpdate(Bindings __instance)
+        internal static void OnBindingSubsystemInit(BindingSubsystem __instance)
         {
-            if (Plugin.LiveBindings == null) Plugin.LiveBindings = __instance;
-        }
-
-        [HarmonyPatch(typeof(GameInteropSubsystem), nameof(GameInteropSubsystem.OpenChannel))]
-        [HarmonyPrefix]
-        private static void OnOpenChannel(GameInteropSubsystem __instance, InteropReference reference, PropertyID identifier, Bindings.Key key)
-        {
-            if (Plugin.LiveInterop == null) Plugin.LiveInterop = __instance;
-            Plugin.SniffSessionFromRef(reference);
-            try
+            if (Plugin.LiveBindings == null && __instance != null)
             {
-                ulong k = Bindings.Key.op_Implicit(ref key);
-                var info = new Plugin.ChannelInfo
-                {
-                    BindKey = key,
-                    RefName = reference != null ? reference.ID.ToString() : "<null>",
-                    PersistentId = FMProtocol.SafePid(reference),
-                    PropertyId = identifier.ID,
-                    PropertyStr = identifier.ToString()
-                };
-                Plugin.OpenChannelMap[k] = info;
-
-                if (Plugin.Recording && Plugin.LogOpenChannels && identifier.ID != FMProtocol.PropIdleTime)
-                {
-                    Plugin.WriteSpyLine($"OPEN   key={k} | ref={info.RefName} [pid={info.PersistentId}] | prop={info.PropertyStr} ({info.PropertyId})");
-                }
-
-                // Default ActiveMatchPlanIndex dropdown to -1 ("Do Not Use Match Plan") whenever opened
-                if (MatchSkipManager.ForceNoMatchPlanEnabled &&
-                    info.PropertyStr.StartsWith("ActiveMatchPlanIndex", StringComparison.OrdinalIgnoreCase) &&
-                    reference != null)
-                {
-                    BindChannelClient.WriteProp(reference, "ActiveMatchPlanIndex", FMProtocol.DynInt(-1));
-                }
-            }
-            catch { }
-        }
-
-        [HarmonyPatch(typeof(GameInteropSubsystem), nameof(GameInteropSubsystem.CloseChannel))]
-        [HarmonyPrefix]
-        private static void OnCloseChannel(Bindings.Key key)
-        {
-            try
-            {
-                Plugin.OpenChannelMap.TryRemove(Bindings.Key.op_Implicit(ref key), out _);
-            }
-            catch { }
-        }
-
-        [HarmonyPatch(typeof(GameInteropSubsystem), nameof(GameInteropSubsystem.UpdateChannelData))]
-        [HarmonyPrefix]
-        private static void OnUpdateChannelData(GameInteropSubsystem __instance, Bindings.Key key, TypedValue data)
-        {
-            if (Plugin.LiveInterop == null) Plugin.LiveInterop = __instance;
-
-            try
-            {
-                ulong k = Bindings.Key.op_Implicit(ref key);
-                BindChannelClient.NotifyUpdateChannelSeen(k);
-                if (Plugin.OpenChannelMap.TryGetValue(k, out var info))
-                {
-                    if (info.PropertyId == FMProtocol.PropSelectedJob)
-                    {
-                        var dummyRef = new IGEMovePersonReference();
-                        foreach (var pair in info.PersistentId.Split(','))
-                        {
-                            var kv = pair.Split(':');
-                            if (kv.Length == 2 && uint.TryParse(kv[0], out uint pidK) && int.TryParse(kv[1], out int pidV))
-                                dummyRef.SetValue(pidK, pidV);
-                        }
-                        CoreTeamManager.OnSelectedJobWrite(dummyRef, data);
-                    }
-                    else if (info.PropertyId == FMProtocol.PropPropertyValue &&
-                             info.RefName.StartsWith("editorfield:", StringComparison.OrdinalIgnoreCase))
-                    {
-                        PlayerGrowthManager.OnEditorFieldWrite(info.PersistentId, info.PropertyId, data);
-                    }
-
-                    if (!Plugin.Recording || info.PropertyId == FMProtocol.PropIdleTime) return;
-                    string chDesc = $"{info.RefName} [pid={info.PersistentId}] :: {info.PropertyStr} ({info.PropertyId})";
-                    string valDesc = FMProtocol.DescribeTypedValue(data);
-                    Plugin.CapturedWrites++;
-                    Plugin.WriteSpyLine($"WRITE  {chDesc} <= {valDesc}");
-                }
-                else if (Plugin.Recording)
-                {
-                    Plugin.CapturedWrites++;
-                    Plugin.WriteSpyLine($"WRITE  <unknown key={k}> <= {FMProtocol.DescribeTypedValue(data)}");
-                }
-            }
-            catch (Exception ex)
-            {
-                if (Plugin.Recording) Plugin.WriteSpyLine($"WRITE  <err:{ex.Message}>");
+                Plugin.LiveBindings = __instance;
+                Plugin.Logger?.LogInfo("[Init] Captured Bindings from BindingSubsystem.Initialise.");
             }
         }
 
-        [HarmonyPatch(typeof(GameInteropSubsystem), nameof(GameInteropSubsystem.SendEvent))]
-        [HarmonyPrefix]
-        private static void OnSendEvent(GameInteropSubsystem __instance, uint eventID, InteropReference objectTo, ref TypedValue data)
+        internal static void OnGameInteropInit(GameInteropSubsystem __instance)
         {
-            if (Plugin.LiveInterop == null) Plugin.LiveInterop = __instance;
-            Plugin.SniffSessionFromRef(objectTo);
-
-            try
+            if (Plugin.LiveInterop == null && __instance != null)
             {
-                if (eventID == (uint)InteropEventIDs.EventFmxConfirmTrainingSchedule)
-                {
-                    if (!SmartTrainingManager.IsBusy && !TrainingManager.IsQueueActive)
-                        TrainingManager.OnManualScheduleEvent(data);
-                }
-                else if (eventID == (uint)InteropEventIDs.EventFmxMoveToTeam ||
-                         eventID == (uint)InteropEventIDs.EventFmxMoveToTeamConfirm)
-                {
-                    CoreTeamManager.OnMoveToTeamEvent(objectTo, data);
-                }
-                else if (eventID == (uint)InteropEventIDs.EventFmxTransferOfferSelectOfferType)
-                {
-                    LoanManager.OnSelectOfferType(data);
-                }
-                else if (eventID == (uint)InteropEventIDs.EventFmxRequestInstantResult)
-                {
-                    MatchSkipManager.OnInstantResultEventObserved();
-                    if (MatchSkipManager.ForceNoMatchPlanEnabled)
-                    {
-                        data = MatchSkipManager.BuildNoMatchPlanPayload();
-                    }
-                }
-                else if (eventID == (uint)InteropEventIDs.EventFmxConfirmTeamSelection)
-                {
-                    MatchSkipManager.OnConfirmTeamSelectionObserved();
-                }
+                Plugin.LiveInterop = __instance;
+                Plugin.Logger?.LogInfo("[Init] Captured GameInteropSubsystem from GameInteropSubsystem.Initialise.");
             }
-            catch { }
-
-            if (!Plugin.Recording) return;
-
-            try
-            {
-                string evtName = Enum.IsDefined(typeof(InteropEventIDs), eventID)
-                    ? ((InteropEventIDs)eventID).ToString()
-                    : $"Unknown({eventID})";
-                string targetDesc = FMProtocol.DescribeRef(objectTo);
-                string dataDesc = FMProtocol.DescribeTypedValue(data);
-                Plugin.CapturedEvents++;
-                Plugin.WriteSpyLine($"EVENT  {evtName} ({eventID}) -> {targetDesc} | data={dataDesc}");
-            }
-            catch (Exception ex)
-            {
-                Plugin.WriteSpyLine($"EVENT  id={eventID} <err:{ex.Message}>");
-            }
-        }
-
-        [HarmonyPatch(typeof(GameInteropSubsystem), nameof(GameInteropSubsystem.TryGetActionHandler))]
-        [HarmonyPrefix]
-        private static void OnTryGetActionHandler(GameInteropSubsystem __instance, ActionID action)
-        {
-            if (Plugin.LiveInterop == null) Plugin.LiveInterop = __instance;
-            if (!Plugin.Recording) return;
-
-            try
-            {
-                Plugin.CapturedActions++;
-                Plugin.WriteSpyLine($"ACTION {action} ({(uint)action})");
-            }
-            catch { }
-        }
-    }
-
-    internal static class ContinueHooks
-    {
-        [HarmonyPatch(typeof(ContinueManagerModule), nameof(ContinueManagerModule.Activate))]
-        [HarmonyPostfix]
-        private static void OnActivate(ContinueManagerModule __instance)
-        {
-            MatchSkipManager.LiveContinueManager = __instance;
-        }
-
-        [HarmonyPatch(typeof(ContinueManagerModule), nameof(ContinueManagerModule.UpdateContinueState))]
-        [HarmonyPostfix]
-        private static void OnUpdateContinueState(ContinueManagerModule __instance)
-        {
-            if (MatchSkipManager.LiveContinueManager == null)
-                MatchSkipManager.LiveContinueManager = __instance;
-        }
-
-        [HarmonyPatch(typeof(ContinueManagerModule), nameof(ContinueManagerModule.ProcessInstantResult))]
-        [HarmonyPrefix]
-        private static void OnProcessInstantResult(InstantResultEvent instantResultEvent)
-        {
-            if (instantResultEvent == null) return;
-            try
-            {
-                if (instantResultEvent.TacticReference != null)
-                    MatchSkipManager.LatestTacticRef = instantResultEvent.TacticReference;
-
-                if (MatchSkipManager.ForceNoMatchPlanEnabled)
-                {
-                    instantResultEvent.DataToSend = MatchSkipManager.BuildNoMatchPlanPayload();
-                }
-            }
-            catch { }
-        }
-
-        [HarmonyPatch(typeof(ContinueManagerModule), nameof(ContinueManagerModule.ProcessConfirmTeamSelection))]
-        [HarmonyPrefix]
-        private static bool OnProcessConfirmTeamSelection(ContinueManagerModule __instance, ConfirmTeamSelectionEvent confirmTeamSelectionEvent)
-        {
-            MatchSkipManager.LiveContinueManager = __instance;
-            if (!MatchSkipManager.SpacebarAutoSkipEnabled || confirmTeamSelectionEvent == null)
-                return true;
-
-            try
-            {
-                if (confirmTeamSelectionEvent.UsingInstantResult || confirmTeamSelectionEvent.TeamSelectionCancelled)
-                    return true;
-                if (__instance.m_isProcessingInstantResult)
-                    return true;
-
-                if (MatchSkipManager.TriggerInstantResultSkip(__instance, confirmTeamSelectionEvent.TacticReference, "SubmitTeam"))
-                    return false; // Intercept normal match entry -> run Instant Result instead!
-            }
-            catch (Exception ex)
-            {
-                Plugin.Logger?.LogWarning($"[ContinueHooks] OnProcessConfirmTeamSelection err: {ex.Message}");
-            }
-            return true;
-        }
-
-        [HarmonyPatch(typeof(ContinueManagerModule), nameof(ContinueManagerModule.ProcessCurrentContinueFlowState), new[] { typeof(ContinueGameEvent) })]
-        [HarmonyPrefix]
-        private static bool OnProcessContinueGame(ContinueManagerModule __instance, ContinueGameEvent evt)
-        {
-            MatchSkipManager.LiveContinueManager = __instance;
-            if (!MatchSkipManager.SpacebarAutoSkipEnabled)
-                return true;
-
-            try
-            {
-                if (__instance.m_isProcessingInstantResult)
-                    return true;
-
-                if (MatchSkipManager.IsOnPreMatchScreen(__instance))
-                {
-                    if (MatchSkipManager.TriggerInstantResultSkip(__instance, null, "Spacebar"))
-                        return false; // Spacebar on Pre-Match screen -> Instant Result (No Match Plan)!
-                }
-            }
-            catch (Exception ex)
-            {
-                Plugin.Logger?.LogWarning($"[ContinueHooks] OnProcessContinueGame err: {ex.Message}");
-            }
-            return true;
         }
     }
 }
